@@ -1,0 +1,292 @@
+"""Params -> full result (traced layers, warnings), with per-stage caching.
+
+Stages and the params each depends on:
+  resize     max_px
+  separate   + mode, num_layers, tone_cuts (photo only), pre_blur_mm, width_mm (blur in px)
+  cleanup    + smooth_mm, min_cut_mm, min_wall_mm, speck_mm2          (per layer, independent)
+  bridges    + bridge_mm, bridges_per_island                          (chain, darkest -> lightest)
+  trace      + curve_smoothness, margin_mm                            (per layer)
+Colours and enabled flags are applied last and never trigger recomputation.
+"""
+from __future__ import annotations
+
+import re
+import threading
+import time
+from collections import OrderedDict
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass
+
+import cv2
+import numpy as np
+
+from .bridges import BridgeResult, add_bridges
+from .cleanup import cleanup_mask
+from .export import build_layer_svg
+from .params import MAT_SIZES_MM, Params
+from .separation import Separation, layer_masks, resize_max, separate
+from .trace import trace_mask
+
+_CACHE_SIZE = 4
+# Visible-bridge slivers thinner than this (bridge edges grazing a later layer's outline)
+# are within misregistration tolerance: not reported, not drawn.
+_VISIBLE_MIN_MM = 0.5
+_POOL = ThreadPoolExecutor(max_workers=8, thread_name_prefix="stencil")
+
+
+@dataclass
+class LayerResult:
+    index: int
+    color: str
+    enabled: bool
+    paint_d: str
+    bridges_d: str
+    visible_bridges_d: str
+    islands_found: int
+    islands_bridged: int
+    visible_bridge_mm2: float
+    cut_area_mm2: float
+
+
+@dataclass
+class ProcessResult:
+    image_w_mm: float
+    image_h_mm: float
+    margin_mm: float
+    sheet_w_mm: float
+    sheet_h_mm: float
+    px_per_mm: float
+    tone_cuts: list[float]
+    auto_colors: list[str]
+    layers: list[LayerResult]
+    warnings: list[str]
+    timing_ms: dict[str, float]
+
+
+@dataclass
+class _Traced:
+    paint_d: str
+    bridges_d: str
+    visible_bridges_d: str
+    visible_bridge_count: int
+    visible_bridge_mm2: float
+    cut_area_mm2: float
+
+
+class _LRU:
+    def __init__(self, size: int = _CACHE_SIZE):
+        self.size = size
+        self.data: OrderedDict = OrderedDict()
+
+    def get(self, key):
+        if key in self.data:
+            self.data.move_to_end(key)
+            return self.data[key]
+        return None
+
+    def put(self, key, value):
+        self.data[key] = value
+        self.data.move_to_end(key)
+        while len(self.data) > self.size:
+            self.data.popitem(last=False)
+        return value
+
+
+class Pipeline:
+    def __init__(self, img: np.ndarray):
+        self.img = np.ascontiguousarray(img)
+        self._lock = threading.Lock()
+        self._resize = _LRU()
+        self._sep = _LRU()
+        self._clean = _LRU()
+        self._bridge = _LRU()
+        self._trace = _LRU()
+        # number of times each heavy stage actually ran (for tests / diagnostics)
+        self.stage_calls = {"resize": 0, "separate": 0, "cleanup": 0, "bridges": 0, "trace": 0}
+
+    # ------------------------------------------------------------------ stages
+    def _stage_resize(self, max_px: int) -> np.ndarray:
+        key = (max_px,)
+        hit = self._resize.get(key)
+        if hit is None:
+            self.stage_calls["resize"] += 1
+            hit = self._resize.put(key, resize_max(self.img, max_px))
+        return hit
+
+    def _stage_separate(self, key, work: np.ndarray, p: Params, cuts, ppm: float) -> Separation:
+        hit = self._sep.get(key)
+        if hit is None:
+            self.stage_calls["separate"] += 1
+            hit = self._sep.put(key, separate(work, p.mode, p.num_layers, cuts, p.pre_blur_mm * ppm))
+        return hit
+
+    def _stage_cleanup(self, key, sep: Separation, p: Params, ppm: float) -> list[np.ndarray]:
+        hit = self._clean.get(key)
+        if hit is None:
+            self.stage_calls["cleanup"] += 1
+            masks = layer_masks(sep.classes, p.num_layers)
+            hit = list(_POOL.map(
+                lambda m: cleanup_mask(m, ppm, p.smooth_mm, p.min_cut_mm, p.min_wall_mm,
+                                       p.speck_mm2),
+                masks,
+            ))
+            self._clean.put(key, hit)
+        return hit
+
+    def _stage_bridges(self, key, cleaned: list[np.ndarray], p: Params,
+                       ppm: float) -> list[BridgeResult]:
+        hit = self._bridge.get(key)
+        if hit is None:
+            self.stage_calls["bridges"] += 1
+            n = len(cleaned)
+            out: list[BridgeResult | None] = [None] * n
+            later: np.ndarray | None = None  # union of final paint of all darker layers
+            for k in range(n - 1, -1, -1):
+                r = add_bridges(cleaned[k], later, ppm, p.bridge_mm, p.bridges_per_island)
+                out[k] = r
+                later = r.paint.copy() if later is None else (later | r.paint)
+            hit = self._bridge.put(key, out)
+        return hit
+
+    def _stage_trace(self, key, bridged: list[BridgeResult], p: Params,
+                     ppm: float) -> list[_Traced]:
+        hit = self._trace.get(key)
+        if hit is None:
+            self.stage_calls["trace"] += 1
+            off = (p.margin_mm, p.margin_mm)
+            vis_masks = [_significant(r.visible_bridges, ppm) for r in bridged]
+            jobs = [
+                _POOL.submit(trace_mask, m, ppm, p.curve_smoothness, off)
+                for r, v in zip(bridged, vis_masks)
+                for m in (r.paint, r.bridges, v)
+            ]
+            ds = [j.result() for j in jobs]
+            area = 1.0 / (ppm * ppm)
+            hit = []
+            for i, r in enumerate(bridged):
+                vis = vis_masks[i]
+                vis_n = 0
+                if vis.any():
+                    vis_n = cv2.connectedComponents(vis.astype(np.uint8), connectivity=8)[0] - 1
+                hit.append(_Traced(
+                    paint_d=ds[3 * i], bridges_d=ds[3 * i + 1], visible_bridges_d=ds[3 * i + 2],
+                    visible_bridge_count=int(vis_n),
+                    visible_bridge_mm2=float(vis.sum() * area),
+                    cut_area_mm2=float(r.paint.sum() * area),
+                ))
+            self._trace.put(key, hit)
+        return hit
+
+    # ------------------------------------------------------------------ public
+    def process(self, params: Params, max_px: int | None = None) -> ProcessResult:
+        with self._lock:
+            return self._process(params, max_px)
+
+    def _process(self, p: Params, max_px: int | None) -> ProcessResult:
+        max_px = int(max_px or p.preview_max_px)
+        timing: dict[str, float] = {}
+        t_all = time.perf_counter()
+
+        def timed(name, fn, *a):
+            t0 = time.perf_counter()
+            v = fn(*a)
+            timing[name] = round((time.perf_counter() - t0) * 1000, 2)
+            return v
+
+        work = timed("resize", self._stage_resize, max_px)
+        h, w = work.shape[:2]
+        ppm = w / p.width_mm
+        n = p.num_layers
+
+        cuts = None
+        if p.mode == "photo" and p.tone_cuts is not None and len(p.tone_cuts) == n - 1:
+            cuts = tuple(float(c) for c in p.tone_cuts)
+        k_sep = (max_px, p.mode, n, cuts, p.pre_blur_mm, p.width_mm)
+        k_clean = k_sep + (p.smooth_mm, p.min_cut_mm, p.min_wall_mm, p.speck_mm2)
+        k_bridge = k_clean + (p.bridge_mm, p.bridges_per_island)
+        k_trace = k_bridge + (p.curve_smoothness, p.margin_mm)
+
+        sep = timed("separate", self._stage_separate, k_sep, work, p,
+                    list(cuts) if cuts else None, ppm)
+        cleaned = timed("cleanup", self._stage_cleanup, k_clean, sep, p, ppm)
+        bridged = timed("bridges", self._stage_bridges, k_bridge, cleaned, p, ppm)
+        traced = timed("trace", self._stage_trace, k_trace, bridged, p, ppm)
+
+        colors = p.layer_colors if p.layer_colors and len(p.layer_colors) == n else sep.colors
+        enabled = p.layers_enabled if p.layers_enabled and len(p.layers_enabled) == n else [True] * n
+
+        image_w_mm = float(p.width_mm)
+        image_h_mm = h / ppm
+        sheet_w = image_w_mm + 2 * p.margin_mm
+        sheet_h = image_h_mm + 2 * p.margin_mm
+
+        warnings: list[str] = []
+        if not _fits_mat(sheet_w, sheet_h):
+            warnings.append(
+                f"Sheet {sheet_w:.0f}×{sheet_h:.0f} mm does not fit a ScanNCut mat "
+                "(305×305 or 305×610 mm)."
+            )
+        layers: list[LayerResult] = []
+        for i in range(n):
+            r, t = bridged[i], traced[i]
+            layers.append(LayerResult(
+                index=i, color=colors[i], enabled=bool(enabled[i]),
+                paint_d=t.paint_d, bridges_d=t.bridges_d, visible_bridges_d=t.visible_bridges_d,
+                islands_found=r.islands_found, islands_bridged=r.islands_bridged,
+                visible_bridge_mm2=round(t.visible_bridge_mm2, 3),
+                cut_area_mm2=round(t.cut_area_mm2, 3),
+            ))
+            if not enabled[i]:
+                continue
+            if t.visible_bridge_count > 0:
+                warnings.append(
+                    f"Layer {i + 1}: {t.visible_bridge_count} bridge(s) visible "
+                    f"({t.visible_bridge_mm2:.1f} mm²) — not covered by a later layer."
+                )
+            unbridged = r.islands_found - r.islands_bridged
+            if unbridged > 0:
+                warnings.append(f"Layer {i + 1}: {unbridged} island(s) could not be bridged.")
+
+        timing["total"] = round((time.perf_counter() - t_all) * 1000, 2)
+        return ProcessResult(
+            image_w_mm=image_w_mm, image_h_mm=image_h_mm, margin_mm=float(p.margin_mm),
+            sheet_w_mm=sheet_w, sheet_h_mm=sheet_h, px_per_mm=ppm,
+            tone_cuts=[float(c) for c in sep.tone_cuts], auto_colors=list(sep.colors),
+            layers=layers, warnings=warnings, timing_ms=timing,
+        )
+
+    def _layer_svg(self, res: ProcessResult, layer: LayerResult) -> tuple[str, str]:
+        hex_part = re.sub(r"[^0-9A-Za-z]", "", layer.color)[:16]  # colours are user input
+        name = f"layer-{layer.index + 1}-{hex_part}.svg"
+        svg = build_layer_svg(layer.paint_d, res.image_w_mm, res.image_h_mm, res.margin_mm,
+                              layer.index, layer.color)
+        return name, svg
+
+    def export_svgs(self, params: Params) -> dict[str, str]:
+        """One SVG per enabled layer, processed at export resolution."""
+        res = self.process(params, max_px=params.export_max_px)
+        return dict(self._layer_svg(res, l) for l in res.layers if l.enabled)
+
+    def export_layer(self, params: Params, index: int) -> tuple[str, str]:
+        """(filename, svg) for one layer (regardless of enabled). IndexError if out of range."""
+        res = self.process(params, max_px=params.export_max_px)
+        if not 0 <= index < len(res.layers):
+            raise IndexError(index)
+        return self._layer_svg(res, res.layers[index])
+
+
+def _significant(mask: np.ndarray, ppm: float) -> np.ndarray:
+    """Morphological opening removing parts thinner than _VISIBLE_MIN_MM (min 3 px)."""
+    if not mask.any():
+        return mask
+    k = max(3, int(round(_VISIBLE_MIN_MM * ppm)) | 1)
+    se = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (k, k))
+    return cv2.morphologyEx(mask.astype(np.uint8), cv2.MORPH_OPEN, se).astype(bool)
+
+
+def _fits_mat(w: float, h: float) -> bool:
+    eps = 1e-6
+    return any(
+        (w <= mw + eps and h <= mh + eps) or (h <= mw + eps and w <= mh + eps)
+        for mw, mh in MAT_SIZES_MM
+    )
