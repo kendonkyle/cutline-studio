@@ -17,10 +17,11 @@ from pydantic import BaseModel, Field
 
 from .export import build_zip
 from .params import Params
-from .pipeline import Pipeline
-from .separation import load_image, resize_max
+from .pipeline import Pipeline, Superseded
+from .separation import TOO_LARGE, load_image, resize_max
 
 MAX_IMAGES = 10
+MAX_UPLOAD_BYTES = 50 * 1024 * 1024
 ORIGINAL_PREVIEW_PX = 1500
 FRONTEND_DIST = Path(__file__).resolve().parents[2] / "frontend" / "dist"
 
@@ -33,7 +34,21 @@ app.add_middleware(
     expose_headers=["Content-Disposition"],
 )
 
-_store: OrderedDict[str, Pipeline] = OrderedDict()
+class _Slot:
+    """A stored image's pipeline plus the sequence number of its newest process request."""
+
+    def __init__(self, pipe: Pipeline):
+        self.pipe = pipe
+        self.latest_seq = 0
+        self._seq_lock = threading.Lock()
+
+    def next_seq(self) -> int:
+        with self._seq_lock:
+            self.latest_seq += 1
+            return self.latest_seq
+
+
+_store: OrderedDict[str, _Slot] = OrderedDict()
 _store_lock = threading.Lock()
 
 
@@ -46,25 +61,28 @@ class ExportRequest(ProcessRequest):
     layer: int | None = None
 
 
-def _get(image_id: str) -> Pipeline:
+def _get(image_id: str) -> _Slot:
     with _store_lock:
-        pipe = _store.get(image_id)
-        if pipe is None:
+        slot = _store.get(image_id)
+        if slot is None:
             raise HTTPException(404, "unknown image_id")
         _store.move_to_end(image_id)
-        return pipe
+        return slot
 
 
 @app.post("/api/image")
 def upload_image(file: UploadFile = File(...)):
-    data = file.file.read()
+    data = file.file.read(MAX_UPLOAD_BYTES + 1)
+    if len(data) > MAX_UPLOAD_BYTES:
+        raise HTTPException(413, "file too large (max 50 MB)")
     try:
         img = load_image(data)
-    except ValueError:
-        raise HTTPException(400, "unsupported image")
+    except ValueError as e:
+        raise HTTPException(400, TOO_LARGE if str(e) == TOO_LARGE else "unsupported image")
+    del data
     image_id = uuid.uuid4().hex
     with _store_lock:
-        _store[image_id] = Pipeline(img)
+        _store[image_id] = _Slot(Pipeline(img))
         while len(_store) > MAX_IMAGES:
             _store.popitem(last=False)
     h, w = img.shape[:2]
@@ -73,21 +91,31 @@ def upload_image(file: UploadFile = File(...)):
 
 @app.get("/api/image/{image_id}")
 def get_image(image_id: str):
-    pipe = _get(image_id)
+    pipe = _get(image_id).pipe
     buf = io.BytesIO()
     Image.fromarray(resize_max(pipe.img, ORIGINAL_PREVIEW_PX)).save(buf, format="PNG")
     return Response(buf.getvalue(), media_type="image/png")
 
 
+# Sync endpoints run in FastAPI's threadpool, so waiting on a pipeline lock never blocks
+# the event loop.
 @app.post("/api/process")
 def process(req: ProcessRequest):
-    pipe = _get(req.image_id)
-    return dataclasses.asdict(pipe.process(req.params))
+    """409 {"detail": "superseded"} if a newer process request for the same image arrived
+    while this one waited for the pipeline (e.g. slider drags): it is skipped, not computed."""
+    slot = _get(req.image_id)
+    seq = slot.next_seq()
+    try:
+        res = slot.pipe.process(req.params, should_run=lambda: seq == slot.latest_seq)
+    except Superseded:
+        raise HTTPException(409, "superseded")
+    return dataclasses.asdict(res)
 
 
 @app.post("/api/export")
 def export(req: ExportRequest):
-    pipe = _get(req.image_id)
+    """Never superseded; same processing (and caches) as the preview."""
+    pipe = _get(req.image_id).pipe
     if req.layer is None:
         body = build_zip(pipe.export_svgs(req.params))
         return Response(body, media_type="application/zip",

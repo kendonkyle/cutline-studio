@@ -141,3 +141,27 @@ def test_build_zip():
         assert sorted(z.namelist()) == sorted(files)
         for name, content in files.items():
             assert z.read(name).decode("utf-8") == content
+
+
+def _mark_boxes(d):
+    return [Path(s).bbox() for s in Path(d).as_subpaths()]
+
+
+def test_registration_marks_margin_8():
+    W, H = 216, 116
+    d = registration_marks_d(W, H, 8)
+    boxes = _mark_boxes(d)
+    assert len(boxes) == 4
+    for x0, y0, x1, y1 in boxes:
+        assert x1 - x0 == pytest.approx(4) and y1 - y0 == pytest.approx(4)
+        assert x0 >= 2 - 1e-9 and y0 >= 2 - 1e-9
+        assert x1 <= W - 2 + 1e-9 and y1 <= H - 2 + 1e-9
+    # arm width = span / 4 = 1
+    xs = sorted({round(float(v), 3) for v in re.findall(r"[ML]([-\d.]+) ", d)})
+    assert 3.5 in xs and 4.5 in xs
+
+
+def test_registration_marks_margin_6_none():
+    assert registration_marks_d(212, 112, 6) == ""
+    svg = build_layer_svg("", 200, 100, 6, layer_index=0, color_hex="#000000")
+    ET.fromstring(svg)  # still valid XML

@@ -25,4 +25,3 @@ class Params(BaseModel):
     layer_colors: list[str] | None = None
     layers_enabled: list[bool] | None = None
     preview_max_px: int = Field(1500, ge=200, le=4000)
-    export_max_px: int = Field(3000, ge=200, le=8000)

@@ -4,9 +4,11 @@ Stages and the params each depends on:
   resize     max_px
   separate   + mode, num_layers, tone_cuts (photo only), pre_blur_mm, width_mm (blur in px)
   cleanup    + smooth_mm, min_cut_mm, min_wall_mm, speck_mm2          (per layer, independent)
-  bridges    + bridge_mm, bridges_per_island, bridge_hide_bias  (chain, darkest -> lightest)
+  bridges    + bridge_mm, bridges_per_island, bridge_hide_bias, enabled flags of layers 2..N
+             (chain, darkest -> lightest; only enabled darker layers hide bridges)
   trace      + curve_smoothness, margin_mm                            (per layer)
-Colours and enabled flags are applied last and never trigger recomputation.
+Colours are applied last and never trigger recomputation.
+Export uses exactly the preview processing (same resolution, same caches).
 """
 from __future__ import annotations
 
@@ -16,6 +18,7 @@ import time
 from collections import OrderedDict
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
+from typing import Callable
 
 import cv2
 import numpy as np
@@ -32,6 +35,12 @@ _CACHE_SIZE = 4
 # are within misregistration tolerance: not reported, not drawn.
 _VISIBLE_MIN_MM = 0.5
 _POOL = ThreadPoolExecutor(max_workers=8, thread_name_prefix="stencil")
+IDENTICAL_WARNING = ("Layers {a} and {b} are identical — the image has fewer distinct tones "
+                     "than layers. Try fewer layers.")
+
+
+class Superseded(Exception):
+    """Raised by Pipeline.process when its `should_run` check fails after taking the lock."""
 
 
 @dataclass
@@ -133,18 +142,20 @@ class Pipeline:
             self._clean.put(key, hit)
         return hit
 
-    def _stage_bridges(self, key, cleaned: list[np.ndarray], p: Params,
-                       ppm: float) -> list[BridgeResult]:
+    def _stage_bridges(self, key, cleaned: list[np.ndarray], p: Params, ppm: float,
+                       enabled: list[bool]) -> list[BridgeResult]:
         hit = self._bridge.get(key)
         if hit is None:
             self.stage_calls["bridges"] += 1
             n = len(cleaned)
             out: list[BridgeResult | None] = [None] * n
-            later: np.ndarray | None = None  # union of final paint of all darker layers
+            later: np.ndarray | None = None  # union of final paint of enabled darker layers
             for k in range(n - 1, -1, -1):
-                r = add_bridges(cleaned[k], later, ppm, p.bridge_mm, p.bridges_per_island, p.bridge_hide_bias)
+                r = add_bridges(cleaned[k], later, ppm, p.bridge_mm, p.bridges_per_island,
+                                p.bridge_hide_bias)
                 out[k] = r
-                later = r.paint.copy() if later is None else (later | r.paint)
+                if enabled[k]:
+                    later = r.paint.copy() if later is None else (later | r.paint)
             hit = self._bridge.put(key, out)
         return hit
 
@@ -178,12 +189,17 @@ class Pipeline:
         return hit
 
     # ------------------------------------------------------------------ public
-    def process(self, params: Params, max_px: int | None = None) -> ProcessResult:
+    def process(self, params: Params,
+                should_run: Callable[[], bool] | None = None) -> ProcessResult:
+        """Full result at params.preview_max_px. `should_run` is checked once the pipeline
+        lock is held; if it returns False, Superseded is raised without computing."""
         with self._lock:
-            return self._process(params, max_px)
+            if should_run is not None and not should_run():
+                raise Superseded()
+            return self._process(params)
 
-    def _process(self, p: Params, max_px: int | None) -> ProcessResult:
-        max_px = int(max_px or p.preview_max_px)
+    def _process(self, p: Params) -> ProcessResult:
+        max_px = int(p.preview_max_px)
         timing: dict[str, float] = {}
         t_all = time.perf_counter()
 
@@ -203,17 +219,20 @@ class Pipeline:
             cuts = tuple(float(c) for c in p.tone_cuts)
         k_sep = (max_px, p.mode, n, cuts, p.pre_blur_mm, p.width_mm)
         k_clean = k_sep + (p.smooth_mm, p.min_cut_mm, p.min_wall_mm, p.speck_mm2)
-        k_bridge = k_clean + (p.bridge_mm, p.bridges_per_island, p.bridge_hide_bias)
+        enabled = p.layers_enabled if p.layers_enabled and len(p.layers_enabled) == n else [True] * n
+        enabled = [bool(e) for e in enabled]
+        # layer 1's flag hides nothing (no lighter layer), so it is not part of the key
+        k_bridge = k_clean + (p.bridge_mm, p.bridges_per_island, p.bridge_hide_bias,
+                              tuple(enabled[1:]))
         k_trace = k_bridge + (p.curve_smoothness, p.margin_mm)
 
         sep = timed("separate", self._stage_separate, k_sep, work, p,
                     list(cuts) if cuts else None, ppm)
         cleaned = timed("cleanup", self._stage_cleanup, k_clean, sep, p, ppm)
-        bridged = timed("bridges", self._stage_bridges, k_bridge, cleaned, p, ppm)
+        bridged = timed("bridges", self._stage_bridges, k_bridge, cleaned, p, ppm, enabled)
         traced = timed("trace", self._stage_trace, k_trace, bridged, p, ppm)
 
         colors = p.layer_colors if p.layer_colors and len(p.layer_colors) == n else sep.colors
-        enabled = p.layers_enabled if p.layers_enabled and len(p.layers_enabled) == n else [True] * n
 
         image_w_mm = float(p.width_mm)
         image_h_mm = h / ppm
@@ -247,6 +266,14 @@ class Pipeline:
             if unbridged > 0:
                 warnings.append(f"Layer {i + 1}: {unbridged} island(s) could not be bridged.")
 
+        for i in range(n - 1):
+            if not (enabled[i] and enabled[i + 1]):
+                continue
+            a, b = bridged[i].paint, bridged[i + 1].paint
+            if np.array_equal(a, b) or np.array_equal(cleaned[i], cleaned[i + 1]) \
+                    or (a.any() != b.any()):
+                warnings.append(IDENTICAL_WARNING.format(a=i + 1, b=i + 2))
+
         timing["total"] = round((time.perf_counter() - t_all) * 1000, 2)
         return ProcessResult(
             image_w_mm=image_w_mm, image_h_mm=image_h_mm, margin_mm=float(p.margin_mm),
@@ -263,13 +290,13 @@ class Pipeline:
         return name, svg
 
     def export_svgs(self, params: Params) -> dict[str, str]:
-        """One SVG per enabled layer, processed at export resolution."""
-        res = self.process(params, max_px=params.export_max_px)
+        """One SVG per enabled layer; identical to the preview (`process(params)`)."""
+        res = self.process(params)
         return dict(self._layer_svg(res, l) for l in res.layers if l.enabled)
 
     def export_layer(self, params: Params, index: int) -> tuple[str, str]:
         """(filename, svg) for one layer (regardless of enabled). IndexError if out of range."""
-        res = self.process(params, max_px=params.export_max_px)
+        res = self.process(params)
         if not 0 <= index < len(res.layers):
             raise IndexError(index)
         return self._layer_svg(res, res.layers[index])

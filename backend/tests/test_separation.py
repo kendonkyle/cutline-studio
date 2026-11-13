@@ -124,3 +124,62 @@ def test_resize_max():
     small = np.zeros((600, 800, 3), np.uint8)
     out = resize_max(small, 1500)
     assert out.shape == (600, 800, 3)
+
+
+def _white_plus_gradient(h: int = 600, w: int = 800) -> np.ndarray:
+    """60% pure white rows + 40% horizontal black->white gradient."""
+    grey = np.full((h, w), 255, np.uint8)
+    grey[int(h * 0.6):] = np.tile(np.linspace(0, 255, w).round().astype(np.uint8),
+                                  (h - int(h * 0.6), 1))
+    return np.dstack([grey, grey, grey])
+
+
+def test_photo_tied_quantiles_no_empty_class():
+    sep = separate(_white_plus_gradient(), "photo", 4, None, 0)
+    counts = np.bincount(sep.classes.ravel(), minlength=4)
+    assert (counts > 0).all(), (sep.tone_cuts, counts)
+    assert all(b > a for a, b in zip(sep.tone_cuts, sep.tone_cuts[1:]))
+    assert all(0 <= c <= 1 for c in sep.tone_cuts)
+    masks = layer_masks(sep.classes, 4)
+    for a in range(4):
+        for b in range(a + 1, 4):
+            assert not np.array_equal(masks[a], masks[b])
+
+
+def test_photo_few_tones_cuts_valid():
+    # two distinct tones, 4 layers: empty classes unavoidable, cuts still valid
+    img = np.zeros((40, 40, 3), np.uint8)
+    img[:, 20:] = 200
+    sep = separate(img, "photo", 4, None, 0)
+    assert len(sep.tone_cuts) == 3
+    assert all(b > a for a, b in zip(sep.tone_cuts, sep.tone_cuts[1:]))
+    assert all(0 <= c <= 1 for c in sep.tone_cuts)
+    assert len(np.unique(sep.classes)) == 2
+
+
+def _png_header_only(w: int, h: int) -> bytes:
+    import struct
+    import zlib
+
+    def chunk(t: bytes, data: bytes) -> bytes:
+        return struct.pack(">I", len(data)) + t + data + struct.pack(">I", zlib.crc32(t + data))
+
+    ihdr = struct.pack(">IIBBBBB", w, h, 8, 0, 0, 0, 0)  # 8-bit greyscale
+    return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", ihdr)
+            + chunk(b"IDAT", zlib.compress(b"")) + chunk(b"IEND", b""))
+
+
+@pytest.mark.parametrize("size", [(15000, 13000), (9000, 8000)])
+def test_load_image_too_large(size):
+    with pytest.raises(ValueError, match=r"image too large \(max 60 megapixels\)"):
+        load_image(_png_header_only(*size))
+
+
+def test_load_image_alpha_partial():
+    rgba = np.zeros((4, 4, 4), np.uint8)
+    rgba[..., :3] = (0, 100, 200)
+    rgba[..., 3] = 128
+    out = load_image(_png(Image.fromarray(rgba, "RGBA")))
+    a = 128 / 255
+    want = np.round(np.array([0, 100, 200]) * a + 255 * (1 - a))
+    assert (np.abs(out.astype(int) - want) <= 1).all()

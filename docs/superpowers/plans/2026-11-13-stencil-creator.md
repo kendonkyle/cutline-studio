@@ -15,7 +15,7 @@
 - All user-facing thresholds are in **mm / mm²**; convert with `px_per_mm` inside functions. Never expose pixel units in the UI.
 - Layer index 0 = lightest = sprayed first. Paint mask of layer k = `classes >= k` (cumulative).
 - "Paint" = cut-out region (hole in the card). "Card" = the stencil material that remains.
-- Defaults (exact): `width_mm=250`, `margin_mm=15`, `num_layers=4`, `pre_blur_mm=0.5`, `smooth_mm=0.5`, `min_cut_mm=1.5`, `min_wall_mm=2.0`, `speck_mm2=3.0`, `bridge_mm=2.0`, `bridges_per_island=1`, `curve_smoothness=1.0`, `substrate_color="#ffffff"`, `preview_max_px=1500`, `export_max_px=3000`.
+- Defaults (exact): `width_mm=250`, `margin_mm=15`, `num_layers=4`, `pre_blur_mm=0.5`, `smooth_mm=0.5`, `min_cut_mm=1.5`, `min_wall_mm=2.0`, `speck_mm2=3.0`, `bridge_mm=2.0`, `bridges_per_island=1`, `curve_smoothness=1.0`, `substrate_color="#ffffff"`, `preview_max_px=1500` (export uses the same resolution as the preview).
 - ScanNCut mats: 305×305 mm and 305×610 mm (sheet incl. margins must fit one, either orientation, else warning).
 - SVG: `width="{W}mm" height="{H}mm" viewBox="0 0 W H"`, cut regions as filled paths (`fill-rule="evenodd"`), frame as unfilled stroked rect.
 - Run all Python with `.venv/bin/python -m pytest` from repo root; package lives in `backend/stencil/`, tests in `backend/tests/`.
@@ -150,7 +150,7 @@ visible_bridges = bridges & ~hidden (all bridges if hidden is None)
 **Interfaces — Produces:**
 - `@dataclass LayerResult: index: int; color: str; enabled: bool; paint_d: str; bridges_d: str; visible_bridges_d: str; islands_found: int; islands_bridged: int; visible_bridge_mm2: float; cut_area_mm2: float` (all `_d` already offset by margin, i.e. in sheet coordinates).
 - `@dataclass ProcessResult: image_w_mm: float; image_h_mm: float; margin_mm: float; sheet_w_mm: float; sheet_h_mm: float; px_per_mm: float; tone_cuts: list[float]; auto_colors: list[str]; layers: list[LayerResult]; warnings: list[str]; timing_ms: dict[str, float]`
-- `class Pipeline: __init__(self, img: np.ndarray)`; `process(self, params: Params, max_px: int | None = None) -> ProcessResult` (max_px defaults to params.preview_max_px); `export_svgs(self, params: Params) -> dict[str, str]` (filenames `layer-{i+1}-{hex without #}.svg`, enabled layers only, processed at `export_max_px`).
+- `class Pipeline: __init__(self, img: np.ndarray)`; `process(self, params: Params, should_run: Callable[[], bool] | None = None) -> ProcessResult` (always at params.preview_max_px; optional `should_run` callback raises `Superseded` when false); `export_svgs(self, params: Params) -> dict[str, str]` (filenames `layer-{i+1}-{hex without #}.svg`, enabled layers only, processed exactly as `process(params)`, i.e. identical to the preview).
 - px_per_mm = working_width_px / width_mm. Stage caches keyed on the param subsets they depend on (resize: max_px; separation: mode, num_layers, tone_cuts, pre_blur_mm; cleanup+bridges+trace per layer: everything else except colours/enabled). Colour/enabled-only changes must not reprocess (assert via timing or a call counter).
 - Bridges processed darkest → lightest; `hidden` for layer k = final paint of layer k+1 (None for darkest).
 - Warnings (exact copy): `"Sheet {W:.0f}×{H:.0f} mm does not fit a ScanNCut mat (305×305 or 305×610 mm)."`; per layer with visible bridges: `"Layer {i+1}: {n} bridge(s) visible ({a:.1f} mm²) — not covered by a later layer."`; per layer with unbridged islands: `"Layer {i+1}: {n} island(s) could not be bridged."`

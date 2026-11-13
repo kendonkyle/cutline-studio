@@ -44,7 +44,7 @@ def test_upload_process_export(client, image_id):
     assert res["layers"][0]["paint_d"]
     assert "total" in res["timing_ms"]
 
-    params = {"export_max_px": 800}
+    params = {}
     r = client.post("/api/export", json={"image_id": image_id, "params": params, "layer": None})
     assert r.status_code == 200
     assert r.headers["content-type"] == "application/zip"
@@ -95,3 +95,72 @@ def test_store_keeps_last_10(client):
     assert len(api._store) <= 10
     assert client.post("/api/process", json={"image_id": ids[0], "params": {}}).status_code == 404
     assert client.post("/api/process", json={"image_id": ids[-1], "params": {}}).status_code == 200
+
+
+def test_upload_decompression_bomb_400(client):
+    from test_separation import _png_header_only
+
+    r = client.post("/api/image",
+                    files={"file": ("b.png", _png_header_only(15000, 13000), "image/png")})
+    assert r.status_code == 400
+    assert r.json()["detail"] == "image too large (max 60 megapixels)"
+
+
+def test_upload_too_many_bytes_413(client):
+    body = b"\0" * (50 * 1024 * 1024 + 10)
+    r = client.post("/api/image", files={"file": ("big.png", body, "image/png")})
+    assert r.status_code == 413
+    assert r.json()["detail"] == "file too large (max 50 MB)"
+
+
+def _fresh_image(client):
+    r = client.post("/api/image", files={"file": ("a.png", png_bytes(photo_like()), "image/png")})
+    return r.json()["image_id"]
+
+
+def test_superseded_process_409(client):
+    import threading
+    import time
+
+    from fastapi import HTTPException
+
+    image_id = _fresh_image(client)
+    slot = api._store[image_id]
+    req = api.ProcessRequest(image_id=image_id, params={"bridge_mm": 2.5})
+    results = {}
+
+    def run(name):
+        try:
+            results[name] = ("ok", api.process(req))
+        except HTTPException as e:
+            results[name] = (e.status_code, e.detail)
+
+    def wait_seq(v):
+        t0 = time.time()
+        while slot.latest_seq < v:
+            assert time.time() - t0 < 5
+            time.sleep(0.005)
+
+    start = slot.latest_seq
+    with slot.pipe._lock:  # simulate a long-running computation holding the lock
+        a = threading.Thread(target=run, args=("old",))
+        a.start()
+        wait_seq(start + 1)
+        b = threading.Thread(target=run, args=("new",))
+        b.start()
+        wait_seq(start + 2)
+    a.join(10)
+    b.join(10)
+    assert results["old"] == (409, "superseded")
+    assert results["new"][0] == "ok" and results["new"][1]["layers"]
+
+    r = client.post("/api/process", json={"image_id": image_id, "params": {}})
+    assert r.status_code == 200
+
+
+def test_export_never_superseded(client):
+    image_id = _fresh_image(client)
+    slot = api._store[image_id]
+    slot.latest_seq += 5  # a newer process request exists; export must still run
+    r = client.post("/api/export", json={"image_id": image_id, "params": {}, "layer": 0})
+    assert r.status_code == 200

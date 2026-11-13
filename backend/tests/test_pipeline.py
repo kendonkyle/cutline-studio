@@ -84,13 +84,12 @@ def test_hidden_bridges_lower_layers(pipe):
 
 def test_colour_change_uses_cache():
     p = Pipeline(photo_like())
-    base = Params()
+    base = Params(layers_enabled=[True, False, True, True])
     p.process(base)
     heavy = dict(p.stage_calls)
     t0 = time.perf_counter()
     res = p.process(base.model_copy(update={
         "layer_colors": ["#ff0000", "#00ff00", "#0000ff", "#000000"],
-        "layers_enabled": [True, False, True, True],
     }))
     dt = time.perf_counter() - t0
     assert p.stage_calls == heavy  # nothing heavy recomputed
@@ -136,15 +135,114 @@ def test_process_uniform_image():
 
 
 def test_export_svgs(pipe):
-    files = pipe.export_svgs(Params(export_max_px=800))
+    files = pipe.export_svgs(Params(preview_max_px=400))
     assert len(files) == 4
-    res = pipe.process(Params(), max_px=800)
+    res = pipe.process(Params(preview_max_px=400))
     for i, l in enumerate(res.layers):
         name = f"layer-{i + 1}-{l.color[1:]}.svg"
         assert name in files and files[name].startswith("<?xml")
         assert 'width="280mm"' in files[name]
-    files = pipe.export_svgs(Params(export_max_px=800, layers_enabled=[False, True, True, True]))
+    files = pipe.export_svgs(Params(preview_max_px=400, layers_enabled=[False, True, True, True]))
     assert len(files) == 3 and not any(n.startswith("layer-1-") for n in files)
+
+
+def _svg_cut_and_color(svg: str) -> tuple[str, str]:
+    import xml.etree.ElementTree as ET
+
+    ns = "{http://www.w3.org/2000/svg}"
+    root = ET.fromstring(svg)
+    path = root.find(f".//{ns}g[@id='cuts']/{ns}path")
+    return ("" if path is None else path.get("d")), root.get("data-color")
+
+
+@pytest.mark.parametrize("mode", ["photo", "graphic"])
+def test_export_equals_preview(mode):
+    p = Pipeline(busy_photo(900, 600))
+    params = Params(mode=mode, preview_max_px=450)  # image is downscaled for the preview
+    res = p.process(params)
+    before = dict(p.stage_calls)
+    files = p.export_svgs(params)
+    assert p.stage_calls == before  # export reuses the preview computation
+    by_layer = {}
+    for name, svg in files.items():
+        by_layer[int(name.split("-")[1]) - 1] = _svg_cut_and_color(svg)
+    assert sorted(by_layer) == [0, 1, 2, 3]
+    for l in res.layers:
+        d, color = by_layer[l.index]
+        assert d == l.paint_d
+        assert color == l.color
+        name, svg = p.export_layer(params, l.index)
+        assert _svg_cut_and_color(svg) == (l.paint_d, l.color)
+
+
+def test_params_has_no_export_max_px():
+    assert "export_max_px" not in Params.model_fields
+
+
+def ring_with_dark_arc(w=600, h=400):
+    """Light background, a mid-tone ring around a light disc, part of the ring dark.
+
+    With 3 layers (cuts 1/3, 2/3) layer 2's paint is the ring, which leaves the inner disc
+    as an island; the cheapest bridge crosses the dark arc, hidden only by layer 3.
+    """
+    yy, xx = np.mgrid[:h, :w].astype(np.float32)
+    r = np.hypot(xx - w / 2, yy - h / 2)
+    ang = np.degrees(np.arctan2(yy - h / 2, xx - w / 2))
+    g = np.full((h, w), 240, np.float32)
+    ring = np.abs(r - 120) < 18
+    g[ring] = 128
+    g[ring & (np.abs(ang) < 25)] = 20
+    g = g.astype(np.uint8)
+    return np.dstack([g, g, g])
+
+
+def test_disabled_darker_layer_does_not_hide_bridges():
+    p = Pipeline(ring_with_dark_arc())
+    base = Params(num_layers=3, tone_cuts=[1 / 3, 2 / 3], pre_blur_mm=0)
+    res = p.process(base)
+    mid = res.layers[1]
+    assert mid.islands_found >= 1 and mid.islands_bridged == mid.islands_found
+    assert mid.visible_bridge_mm2 == 0  # hidden under the dark arc (layer 3)
+    before = dict(p.stage_calls)
+
+    off = p.process(base.model_copy(update={"layers_enabled": [True, True, False]}))
+    assert p.stage_calls["separate"] == before["separate"]
+    assert p.stage_calls["cleanup"] == before["cleanup"]
+    assert p.stage_calls["bridges"] == before["bridges"] + 1
+    assert off.layers[1].visible_bridge_mm2 > 0
+    assert any(w.startswith("Layer 2:") and "visible" in w for w in off.warnings)
+    assert not any(w.startswith("Layer 3:") for w in off.warnings)
+
+    # toggling back is a cache hit
+    again = p.process(base)
+    assert p.stage_calls["bridges"] == before["bridges"] + 1
+    assert again.layers[1].visible_bridge_mm2 == mid.visible_bridge_mm2
+
+
+def test_identical_layers_warning():
+    img = np.zeros((300, 400, 3), np.uint8)
+    img[:, 200:] = 220  # only two tones, four layers
+    p = Pipeline(img)
+    res = p.process(Params(num_layers=4, pre_blur_mm=0))
+    ident = [w for w in res.warnings if "identical" in w]
+    assert ident, res.warnings
+    for w in ident:
+        assert w.endswith("— the image has fewer distinct tones than layers. Try fewer layers.")
+        assert w.startswith("Layers ")
+    assert len(ident) == len(set(ident))
+    # disabled layers are skipped
+    res = p.process(Params(num_layers=4, pre_blur_mm=0, layers_enabled=[True, True, False, False]))
+    for w in res.warnings:
+        assert "3" not in w.split("—")[0] and "4" not in w.split("—")[0]
+
+
+def test_identical_layers_warning_text():
+    img = np.zeros((300, 400, 3), np.uint8)
+    img[:, 200:] = 220
+    res = Pipeline(img).process(Params(num_layers=3, tone_cuts=[0.3, 0.6]))
+    # classes: 220/255 -> 0, 0 -> 2; class 1 empty -> layers 2 and 3 identical
+    assert ("Layers 2 and 3 are identical — the image has fewer distinct tones than layers. "
+            "Try fewer layers.") in res.warnings
 
 
 def test_busy_photo_under_budget():

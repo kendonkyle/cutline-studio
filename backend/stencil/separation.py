@@ -1,5 +1,6 @@
 """Image loading and tone/colour separation into ordered classes (0 = lightest)."""
 import io
+import warnings
 from dataclasses import dataclass
 
 import cv2
@@ -8,6 +9,12 @@ from PIL import Image, ImageOps, UnidentifiedImageError
 
 _KMEANS_MAX_SAMPLES = 200_000
 _CUT_EPS = 1e-3
+MAX_IMAGE_PIXELS = 60_000_000
+TOO_LARGE = "image too large (max 60 megapixels)"
+
+Image.MAX_IMAGE_PIXELS = MAX_IMAGE_PIXELS
+# Pillow warns above MAX_IMAGE_PIXELS (and only errors above 2x): treat the warning as an error.
+warnings.filterwarnings("error", category=Image.DecompressionBombWarning)
 
 
 @dataclass
@@ -21,8 +28,12 @@ def load_image(data: bytes) -> np.ndarray:
     """Decode bytes to an upright HxWx3 uint8 RGB array, alpha composited on white."""
     try:
         im = Image.open(io.BytesIO(data))
+        if im.width * im.height > MAX_IMAGE_PIXELS:
+            raise Image.DecompressionBombError(TOO_LARGE)
         im.load()
         im = ImageOps.exif_transpose(im)
+    except (Image.DecompressionBombError, Image.DecompressionBombWarning) as e:
+        raise ValueError(TOO_LARGE) from e
     except (UnidentifiedImageError, OSError, SyntaxError, ValueError) as e:
         raise ValueError("unsupported image") from e
 
@@ -34,10 +45,20 @@ def load_image(data: bytes) -> np.ndarray:
 
     has_alpha = im.mode in ("RGBA", "LA", "PA") or "transparency" in im.info
     if has_alpha:
-        rgba = np.asarray(im.convert("RGBA"), dtype=np.float32)
-        alpha = rgba[..., 3:4] / 255.0
-        rgb = rgba[..., :3] * alpha + 255.0 * (1.0 - alpha)
-        return np.clip(rgb + 0.5, 0, 255).astype(np.uint8)
+        rgba = np.asarray(im.convert("RGBA"))
+        del im
+        # out = round((rgb * a + 255 * (255 - a)) / 255) in uint16 (max 65025 + 127 fits)
+        alpha = rgba[..., 3:4].astype(np.uint16)
+        rgb = rgba[..., :3].astype(np.uint16)
+        del rgba
+        rgb *= alpha
+        np.subtract(255, alpha, out=alpha)
+        alpha *= 255
+        rgb += alpha
+        del alpha
+        rgb += 127
+        rgb //= 255
+        return rgb.astype(np.uint8)
     return np.ascontiguousarray(np.asarray(im.convert("RGB"), dtype=np.uint8))
 
 
@@ -86,14 +107,34 @@ def _blur(a: np.ndarray, sigma: float) -> np.ndarray:
 def _resolve_cuts(lum: np.ndarray, n: int, provided: list[float] | None) -> list[float]:
     if provided is not None and len(provided) == n - 1:
         return sorted(float(np.clip(c, 0.0, 1.0)) for c in provided)
-    sample = lum.ravel()
-    if sample.size > 1_000_000:
-        sample = sample[:: sample.size // 500_000]
-    cuts = np.quantile(sample, np.arange(1, n) / n).astype(np.float64)
-    for i in range(1, len(cuts)):  # strictly ascending
+    # 256-bin histogram; bin b holds L in [b/255 - 0.5/255, b/255 + 0.5/255).
+    bins = np.clip(np.rint(lum.ravel() * 255.0), 0, 255).astype(np.uint8)
+    hist = np.bincount(bins, minlength=256)
+    cdf = np.cumsum(hist) / max(int(hist.sum()), 1)
+    nonempty = np.flatnonzero(hist)
+    picks: list[int] = []
+    prev = -1
+    for j in range(1, n):
+        b = int(np.searchsorted(cdf, j / n - 1e-12, side="left"))  # smallest cdf[b] >= j/n
+        b = max(b, prev + 1)
+        # leave >= n - j non-empty bins above b_j for the lighter classes (else, e.g. with
+        # 60% pure white, cdf only reaches j/n in the white bin and class 0 ends up empty)
+        if nonempty.size >= n:
+            b = min(b, int(nonempty[nonempty.size - (n - j)]) - 1)
+        # (prev, b] must contain a non-empty bin, else advance to the next non-empty one
+        nxt = nonempty[nonempty > prev]
+        if nxt.size and nxt[0] > b:
+            b = int(nxt[0])
+        picks.append(min(b, 255))
+        prev = b
+    # cut_j = (b_j + 0.5)/255: bin b_j is on the darker side (class = number of cuts > L)
+    cuts = np.array([(b + 0.5) / 255.0 for b in picks], np.float64)
+    for i in range(1, len(cuts)):  # strictly ascending (only bites when bins ran out)
         cuts[i] = max(cuts[i], cuts[i - 1] + _CUT_EPS)
     for i in range(len(cuts) - 1, -1, -1):  # keep within [0,1]
         cuts[i] = min(cuts[i], 1.0 - (len(cuts) - 1 - i) * _CUT_EPS)
+    for i in range(len(cuts)):
+        cuts[i] = max(cuts[i], 0.0)
     return [float(c) for c in cuts]
 
 

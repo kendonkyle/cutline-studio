@@ -5,8 +5,9 @@ import io
 import zipfile
 from xml.sax.saxutils import escape, quoteattr
 
-MARK_SPAN_MM = 8.0
-MARK_ARM_MM = 2.0
+MARK_SPAN_MM = 8.0  # max span; shrinks to margin - 4 mm (2 mm clearance each side)
+MARK_ARM_MM = 2.0  # max arm width; at most span / 4
+MARK_MIN_SPAN_MM = 3.0  # below this, no marks
 FRAME_STROKE_MM = 0.2
 
 
@@ -27,7 +28,15 @@ def _plus_d(cx: float, cy: float, span: float = MARK_SPAN_MM, arm: float = MARK_
 
 
 def registration_marks_d(sheet_w_mm: float, sheet_h_mm: float, margin_mm: float) -> str:
-    """Four plus-shaped marks centred in the margin at each sheet corner."""
+    """Four plus-shaped marks centred in the margin at each sheet corner.
+
+    Span = min(8, margin - 4) so a mark keeps >= 2 mm clear of the sheet edge and the
+    image; no marks ("") when that is below 3 mm. Arm width = min(2, span / 4).
+    """
+    span = min(MARK_SPAN_MM, margin_mm - 4.0)
+    if span < MARK_MIN_SPAN_MM:
+        return ""
+    arm = min(MARK_ARM_MM, span / 4.0)
     h = margin_mm / 2
     centres = [
         (h, h),
@@ -35,7 +44,7 @@ def registration_marks_d(sheet_w_mm: float, sheet_h_mm: float, margin_mm: float)
         (h, sheet_h_mm - h),
         (sheet_w_mm - h, sheet_h_mm - h),
     ]
-    return "".join(_plus_d(x, y) for x, y in centres)
+    return "".join(_plus_d(x, y, span, arm) for x, y in centres)
 
 
 def build_layer_svg(
@@ -54,7 +63,8 @@ def build_layer_svg(
     cuts = (
         f'<path d={quoteattr(paint_d)} fill="black" fill-rule="evenodd"/>' if paint_d else ""
     )
-    reg = registration_marks_d(w_f, h_f, margin_mm)
+    reg_d = registration_marks_d(w_f, h_f, margin_mm)
+    reg = f'<path d="{reg_d}" fill="black" fill-rule="evenodd"/>' if reg_d else ""
     return (
         '<?xml version="1.0" encoding="UTF-8"?>\n'
         f'<svg xmlns="http://www.w3.org/2000/svg" version="1.1" '
@@ -64,7 +74,7 @@ def build_layer_svg(
         f'<rect x="0" y="0" width="{W}" height="{H}" fill="none" stroke="black" '
         f'stroke-width="{_fmt(FRAME_STROKE_MM)}"/>\n'
         f'<g id="cuts">{cuts}</g>\n'
-        f'<g id="registration"><path d="{reg}" fill="black" fill-rule="evenodd"/></g>\n'
+        f'<g id="registration">{reg}</g>\n'
         "</svg>\n"
     )
 
