@@ -4,7 +4,7 @@ Stages and the params each depends on:
   resize     max_px
   separate   + mode, num_layers, tone_cuts (photo only), pre_blur_mm, width_mm (blur in px)
   cleanup    + smooth_mm, min_cut_mm, min_wall_mm, speck_mm2          (per layer, independent)
-  bridges    + bridge_mm, bridges_per_island                          (chain, darkest -> lightest)
+  bridges    + bridge_mm, bridges_per_island, bridge_hide_bias  (chain, darkest -> lightest)
   trace      + curve_smoothness, margin_mm                            (per layer)
 Colours and enabled flags are applied last and never trigger recomputation.
 """
@@ -142,7 +142,7 @@ class Pipeline:
             out: list[BridgeResult | None] = [None] * n
             later: np.ndarray | None = None  # union of final paint of all darker layers
             for k in range(n - 1, -1, -1):
-                r = add_bridges(cleaned[k], later, ppm, p.bridge_mm, p.bridges_per_island)
+                r = add_bridges(cleaned[k], later, ppm, p.bridge_mm, p.bridges_per_island, p.bridge_hide_bias)
                 out[k] = r
                 later = r.paint.copy() if later is None else (later | r.paint)
             hit = self._bridge.put(key, out)
@@ -203,7 +203,7 @@ class Pipeline:
             cuts = tuple(float(c) for c in p.tone_cuts)
         k_sep = (max_px, p.mode, n, cuts, p.pre_blur_mm, p.width_mm)
         k_clean = k_sep + (p.smooth_mm, p.min_cut_mm, p.min_wall_mm, p.speck_mm2)
-        k_bridge = k_clean + (p.bridge_mm, p.bridges_per_island)
+        k_bridge = k_clean + (p.bridge_mm, p.bridges_per_island, p.bridge_hide_bias)
         k_trace = k_bridge + (p.curve_smoothness, p.margin_mm)
 
         sep = timed("separate", self._stage_separate, k_sep, work, p,

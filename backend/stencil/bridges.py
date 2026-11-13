@@ -64,7 +64,10 @@ def add_bridges(
     px_per_mm: float,
     bridge_mm: float,
     bridges_per_island: int,
+    hide_bias: float = VISIBLE_COST,
 ) -> BridgeResult:
+    """``hide_bias`` = cost of routing through visible paint relative to hidden paint
+    (1 = shortest bridges regardless of visibility; higher = longer detours to stay hidden)."""
     paint = np.asarray(paint, dtype=bool)
     h, w = paint.shape
     hidden = np.zeros_like(paint) if hidden is None else np.asarray(hidden, dtype=bool)
@@ -95,7 +98,8 @@ def add_bridges(
             found = remaining
         if remaining <= 0 or it == MAX_ITERS:
             break
-        _bridge_iteration(p, hid, lab, main, stats[:, cv2.CC_STAT_AREA], f, thick, px_per_mm, bpi)
+        _bridge_iteration(p, hid, lab, main, stats[:, cv2.CC_STAT_AREA], f, thick, px_per_mm, bpi,
+                          max(1.0, float(hide_bias)) * HIDDEN_COST)
 
     out = p[pad:pad + h, pad:pad + w].copy()
     bridges = paint & ~out
@@ -115,7 +119,7 @@ def _down(mask: np.ndarray, f: int) -> np.ndarray:
     return cv2.resize(m, (mask.shape[1] // f, mask.shape[0] // f), interpolation=cv2.INTER_AREA)
 
 
-def _bridge_iteration(p, hid, lab, main, areas, f, thick, px_per_mm, bpi):
+def _bridge_iteration(p, hid, lab, main, areas, f, thick, px_per_mm, bpi, visible_cost):
     """Route and draw bridges for every current island in one pass (modifies ``p``)."""
     card = ~p
     mainland = lab == main
@@ -127,7 +131,7 @@ def _bridge_iteration(p, hid, lab, main, areas, f, thick, px_per_mm, bpi):
     k = max(1, int(round(thick / f)))
     if k > 1:
         vis = cv2.blur(vis, (k, k))
-    cost = CARD_COST * (1.0 - pf) + pf * (HIDDEN_COST + (VISIBLE_COST - HIDDEN_COST) * vis)
+    cost = CARD_COST * (1.0 - pf) + pf * (HIDDEN_COST + (visible_cost - HIDDEN_COST) * vis)
     main_cells = _down(mainland, f) >= 0.5
     cost[main_cells] = CARD_COST
     coast = main_cells & (cv2.dilate((~main_cells).astype(np.uint8), _CROSS) > 0)

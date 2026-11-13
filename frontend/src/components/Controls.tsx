@@ -199,6 +199,9 @@ export function Controls({ params, image, result, onChange, onReset, onOpenFile 
             onChange={(v) => onChange({ bridge_mm: v })} />
           <Slider label="Bridges per island" value={p.bridges_per_island} min={1} max={3} step={1} decimals={0}
             onChange={(v) => onChange({ bridges_per_island: v })} />
+          <Slider label="Bridge hiding" value={p.bridge_hide_bias} min={1} max={50} step={1} decimals={0}
+            hint="How much longer a bridge may detour to stay under a later (darker) layer. 1 = shortest bridges."
+            onChange={(v) => onChange({ bridge_hide_bias: v })} />
         </Group>
 
         <Group title="Colours">

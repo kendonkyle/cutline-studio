@@ -149,3 +149,17 @@ def test_performance(bpi):
     t = time.perf_counter()
     add_bridges(paint, hidden, 6.0, 2.0, bpi)
     assert time.perf_counter() - t < 0.4
+
+
+def test_hide_bias_trades_length_for_hiding():
+    # Ring whose hidden region is a thin wedge far from the shortest crossing: with a low
+    # bias the bridge takes the short visible route; with a high bias it detours into hiding.
+    paint = ring()
+    h, w = paint.shape
+    hidden = np.zeros_like(paint)
+    hidden[: h // 2 - 100, :] = True  # only the top part of the ring is hidden
+    short = add_bridges(paint, hidden, PPM, 2.0, 1, hide_bias=1)
+    hiding = add_bridges(paint, hidden, PPM, 2.0, 1, hide_bias=50)
+    assert short.islands_bridged == hiding.islands_bridged == 1
+    assert hiding.visible_bridges.sum() <= short.visible_bridges.sum()
+    assert short.bridges.sum() <= hiding.bridges.sum()

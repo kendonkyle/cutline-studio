@@ -19,6 +19,7 @@ class Params(BaseModel):
     speck_mm2: float = Field(3.0, ge=0, le=100)
     bridge_mm: float = Field(2.0, ge=0.5, le=10)
     bridges_per_island: int = Field(1, ge=1, le=3)
+    bridge_hide_bias: float = Field(6.0, ge=1, le=50)
     curve_smoothness: float = Field(1.0, ge=0, le=1.334)
     substrate_color: str = "#ffffff"
     layer_colors: list[str] | None = None

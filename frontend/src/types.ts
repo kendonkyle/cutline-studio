@@ -12,6 +12,7 @@ export interface Params {
   speck_mm2: number;
   bridge_mm: number;
   bridges_per_island: number;
+  bridge_hide_bias: number;
   curve_smoothness: number;
   substrate_color: string;
   layer_colors: string[] | null;
@@ -33,6 +34,7 @@ export const DEFAULT_PARAMS: Params = {
   speck_mm2: 3.0,
   bridge_mm: 2.0,
   bridges_per_island: 1,
+  bridge_hide_bias: 6,
   curve_smoothness: 1.0,
   substrate_color: "#ffffff",
   layer_colors: null,
