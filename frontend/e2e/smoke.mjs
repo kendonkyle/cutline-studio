@@ -97,6 +97,30 @@ check(result.tone_cuts.length === 0, "graphic mode processes (no tone cuts)");
 await page.waitForTimeout(300);
 await shot("06-graphic-6");
 
+// Toggling a layer reprocesses (bridge visibility depends on enabled layers)
+try {
+  const r = processResponse();
+  await page.locator(".layers li input[type=checkbox]").last().click();
+  const json = await (await r).json();
+  check(json.layers.length > 0, "disabling the darkest layer triggers reprocess");
+  const r2 = processResponse();
+  await page.locator(".layers li input[type=checkbox]").last().click();
+  await r2;
+} catch (e) {
+  check(false, `layer toggle reprocess: ${e.message.split("\n")[0]}`);
+}
+
+// Rapid slider drags: no error banner, final state settles
+const speck = page.getByRole("slider", { name: "Speck size", exact: true });
+for (const v of [5, 10, 15, 25, 30, 35, 40]) {
+  await speck.fill(String(v));
+  await page.waitForTimeout(120 + Math.random() * 300);
+}
+await processResponse().catch(() => {});
+await page.waitForTimeout(800);
+const banner = await page.locator(".error, .banner, [role=alert]").count();
+check(banner === 0, `no error banner after rapid slider drags (found ${banner})`);
+
 // Export zip
 const dl = page.waitForEvent("download", { timeout: 30000 });
 await page.getByRole("button", { name: /Download all/ }).click();
