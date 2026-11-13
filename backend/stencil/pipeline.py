@@ -48,6 +48,7 @@ class LayerResult:
     index: int
     color: str
     enabled: bool
+    inverted: bool
     paint_d: str
     bridges_d: str
     visible_bridges_d: str
@@ -129,11 +130,15 @@ class Pipeline:
             hit = self._sep.put(key, separate(work, p.mode, p.num_layers, cuts, p.pre_blur_mm * ppm))
         return hit
 
-    def _stage_cleanup(self, key, sep: Separation, p: Params, ppm: float) -> list[np.ndarray]:
+    def _stage_cleanup(self, key, sep: Separation, p: Params, ppm: float,
+                       inverted: list[bool]) -> list[np.ndarray]:
         hit = self._clean.get(key)
         if hit is None:
             self.stage_calls["cleanup"] += 1
             masks = layer_masks(sep.classes, p.num_layers)
+            # inverted layer: cut the image area outside the tone region instead; cleanup
+            # then applies min-cut / min-wall to the new holes and card correctly
+            masks = [~m if inv else m for m, inv in zip(masks, inverted)]
             hit = list(_POOL.map(
                 lambda m: cleanup_mask(m, ppm, p.smooth_mm, p.min_cut_mm, p.min_wall_mm,
                                        p.speck_mm2),
@@ -218,9 +223,12 @@ class Pipeline:
         if p.mode == "photo" and p.tone_cuts is not None and len(p.tone_cuts) == n - 1:
             cuts = tuple(float(c) for c in p.tone_cuts)
         k_sep = (max_px, p.mode, n, cuts, p.pre_blur_mm, p.width_mm)
-        k_clean = k_sep + (p.smooth_mm, p.min_cut_mm, p.min_wall_mm, p.speck_mm2)
         enabled = p.layers_enabled if p.layers_enabled and len(p.layers_enabled) == n else [True] * n
         enabled = [bool(e) for e in enabled]
+        inverted = p.layers_inverted if p.layers_inverted and len(p.layers_inverted) == n else [False] * n
+        inverted = [bool(v) for v in inverted]
+        k_clean = k_sep + (p.smooth_mm, p.min_cut_mm, p.min_wall_mm, p.speck_mm2,
+                           tuple(inverted))
         # layer 1's flag hides nothing (no lighter layer), so it is not part of the key
         k_bridge = k_clean + (p.bridge_mm, p.bridges_per_island, p.bridge_hide_bias,
                               tuple(enabled[1:]))
@@ -228,7 +236,7 @@ class Pipeline:
 
         sep = timed("separate", self._stage_separate, k_sep, work, p,
                     list(cuts) if cuts else None, ppm)
-        cleaned = timed("cleanup", self._stage_cleanup, k_clean, sep, p, ppm)
+        cleaned = timed("cleanup", self._stage_cleanup, k_clean, sep, p, ppm, inverted)
         bridged = timed("bridges", self._stage_bridges, k_bridge, cleaned, p, ppm, enabled)
         traced = timed("trace", self._stage_trace, k_trace, bridged, p, ppm)
 
@@ -249,7 +257,7 @@ class Pipeline:
         for i in range(n):
             r, t = bridged[i], traced[i]
             layers.append(LayerResult(
-                index=i, color=colors[i], enabled=bool(enabled[i]),
+                index=i, color=colors[i], enabled=bool(enabled[i]), inverted=inverted[i],
                 paint_d=t.paint_d, bridges_d=t.bridges_d, visible_bridges_d=t.visible_bridges_d,
                 islands_found=r.islands_found, islands_bridged=r.islands_bridged,
                 visible_bridge_mm2=round(t.visible_bridge_mm2, 3),
@@ -284,7 +292,8 @@ class Pipeline:
 
     def _layer_svg(self, res: ProcessResult, layer: LayerResult) -> tuple[str, str]:
         hex_part = re.sub(r"[^0-9A-Za-z]", "", layer.color)[:16]  # colours are user input
-        name = f"layer-{layer.index + 1}-{hex_part}.svg"
+        suffix = "-inv" if layer.inverted else ""
+        name = f"layer-{layer.index + 1}-{hex_part}{suffix}.svg"
         svg = build_layer_svg(layer.paint_d, res.image_w_mm, res.image_h_mm, res.margin_mm,
                               layer.index, layer.color)
         return name, svg

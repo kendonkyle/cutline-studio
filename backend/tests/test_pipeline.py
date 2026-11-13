@@ -257,3 +257,53 @@ def test_busy_photo_under_budget():
           f"stages={res.timing_ms}")
     assert first < 3.0  # budget is 1.5 s; generous for loaded CI machines
     assert colour < 0.05
+
+
+def dark_disc(w=600, h=400):
+    """White image with one dark disc (radius 80 px) in the middle."""
+    img = np.full((h, w, 3), 255, np.uint8)
+    yy, xx = np.mgrid[:h, :w]
+    img[(yy - h // 2) ** 2 + (xx - w // 2) ** 2 <= 80 ** 2] = 20
+    return img
+
+
+def test_invert_layer_swaps_cut_and_card():
+    pipe = Pipeline(dark_disc())
+    base = Params(num_layers=2, width_mm=200, pre_blur_mm=0, smooth_mm=0)
+    normal = pipe.process(base).layers[1]
+    inv_params = base.model_copy(update={"layers_inverted": [False, True]})
+    inv = pipe.process(inv_params).layers[1]
+    assert normal.inverted is False and inv.inverted is True
+    # normal: only the disc is cut; inverted: everything but the disc is cut
+    disc_mm2 = np.pi * (80 * 200 / 600) ** 2
+    image_mm2 = 200 * (400 * 200 / 600)
+    assert abs(normal.cut_area_mm2 - disc_mm2) / disc_mm2 < 0.05
+    assert abs(inv.cut_area_mm2 - (image_mm2 - disc_mm2)) / image_mm2 < 0.05
+    # the disc becomes a floating card island and must be bridged to the margin
+    assert inv.islands_found >= 1 and inv.islands_bridged == inv.islands_found
+
+
+def test_invert_reuses_separation_cache():
+    pipe = Pipeline(dark_disc())
+    p = Params(num_layers=2, width_mm=200)
+    pipe.process(p)
+    calls = dict(pipe.stage_calls)
+    pipe.process(p.model_copy(update={"layers_inverted": [False, True]}))
+    assert pipe.stage_calls["separate"] == calls["separate"]
+    assert pipe.stage_calls["cleanup"] == calls["cleanup"] + 1
+
+
+def test_invert_wrong_length_ignored():
+    pipe = Pipeline(dark_disc())
+    p = Params(num_layers=2, width_mm=200, layers_inverted=[True, True, True])
+    assert [l.inverted for l in pipe.process(p).layers] == [False, False]
+
+
+def test_inverted_export_matches_preview():
+    pipe = Pipeline(dark_disc())
+    p = Params(num_layers=2, width_mm=200, layers_inverted=[False, True])
+    res = pipe.process(p)
+    name, svg = pipe.export_layer(p, 1)
+    cut, _ = _svg_cut_and_color(svg)
+    assert cut == res.layers[1].paint_d
+    assert "inv" in name

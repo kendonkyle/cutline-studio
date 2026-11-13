@@ -24,4 +24,6 @@ class Params(BaseModel):
     substrate_color: str = "#ffffff"
     layer_colors: list[str] | None = None
     layers_enabled: list[bool] | None = None
+    # per layer: swap cut and card inside the image area (spray around the shapes)
+    layers_inverted: list[bool] | None = None
     preview_max_px: int = Field(1500, ge=200, le=4000)

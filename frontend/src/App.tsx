@@ -53,7 +53,11 @@ export default function App() {
         ? Array.from({ length: p.num_layers }, (_, i) => enabledOverrides[i] ?? true)
         : null;
       const tone_cuts = p.mode === "photo" && p.tone_cuts?.length === p.num_layers - 1 ? p.tone_cuts : null;
-      return { ...p, tone_cuts, layer_colors, layers_enabled };
+      const layers_inverted =
+        p.layers_inverted && p.layers_inverted.length === p.num_layers && p.layers_inverted.some(Boolean)
+          ? p.layers_inverted
+          : null;
+      return { ...p, tone_cuts, layer_colors, layers_enabled, layers_inverted };
     },
     [colorOverrides, enabledOverrides, result],
   );
@@ -117,6 +121,7 @@ export default function App() {
     if (patch.num_layers !== undefined && patch.num_layers !== prev.num_layers) {
       setColorOverrides([]);
       setEnabledOverrides([]);
+      patch = { ...patch, layers_inverted: null };
     }
     if (patch.mode !== undefined && patch.mode !== prev.mode) setColorOverrides([]);
     setParams((p) => ({ ...p, ...patch }));
@@ -144,7 +149,7 @@ export default function App() {
       setLastMs(null);
       setColorOverrides([]);
       setEnabledOverrides([]);
-      setParams((p) => ({ ...p, tone_cuts: null }));
+      setParams((p) => ({ ...p, tone_cuts: null, layers_inverted: null }));
       setImage({ ...up, name: file.name });
       setTab((t) => (t.kind === "original" ? t : { kind: "composite" }));
       setError(null);
@@ -223,6 +228,14 @@ export default function App() {
                 next[i] = on;
                 return next;
               })
+            }
+            onInvert={(i, on) =>
+              setParams((p) => ({
+                ...p,
+                layers_inverted: Array.from({ length: p.num_layers }, (_, j) =>
+                  j === i ? on : (p.layers_inverted?.[j] ?? false),
+                ),
+              }))
             }
             onDownload={(i) => doExport(i)}
             onDownloadAll={() => doExport(null)}

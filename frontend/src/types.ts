@@ -17,6 +17,7 @@ export interface Params {
   substrate_color: string;
   layer_colors: string[] | null;
   layers_enabled: boolean[] | null;
+  layers_inverted: boolean[] | null;
   /** Processing resolution (long side, px) — used for both preview and export. */
   preview_max_px: number;
 }
@@ -39,6 +40,7 @@ export const DEFAULT_PARAMS: Params = {
   substrate_color: "#ffffff",
   layer_colors: null,
   layers_enabled: null,
+  layers_inverted: null,
   preview_max_px: 1500,
 };
 
@@ -47,6 +49,7 @@ export interface LayerResult {
   index: number;
   color: string;
   enabled: boolean;
+  inverted: boolean;
   paint_d: string;
   bridges_d: string;
   visible_bridges_d: string;

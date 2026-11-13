@@ -10,13 +10,14 @@ interface LayerListProps {
   onSelect: (i: number) => void;
   onColor: (i: number, color: string) => void;
   onToggle: (i: number, on: boolean) => void;
+  onInvert: (i: number, on: boolean) => void;
   onDownload: (i: number) => void;
   onDownloadAll: () => void;
 }
 
 export function LayerList({
   layers, colors, enabled, selected, exporting, canExport,
-  onSelect, onColor, onToggle, onDownload, onDownloadAll,
+  onSelect, onColor, onToggle, onInvert, onDownload, onDownloadAll,
 }: LayerListProps) {
   return (
     <section className="panel layers">
@@ -49,6 +50,11 @@ export function LayerList({
                   {i === layers.length - 1 && i !== 0 && <span className="muted"> · darkest</span>}
                 </button>
                 <div className="badges">
+                  {l.inverted && (
+                    <span className="badge inv" title="Cut and card are swapped: you spray around the shapes">
+                      inverted
+                    </span>
+                  )}
                   <span className="badge" title={`${l.islands_found} island(s) found, ${l.islands_bridged} bridged`}>
                     {l.islands_bridged}/{l.islands_found} bridged
                   </span>
@@ -66,14 +72,25 @@ export function LayerList({
                         : "bridges hidden"}
                   </span>
                 </div>
-                <button
-                  className="small"
-                  disabled={!canExport || exporting !== null}
-                  onClick={() => onDownload(i)}
-                  title="Download this layer as SVG"
-                >
-                  {exporting === `layer-${i}` ? "…" : "SVG"}
-                </button>
+                <div className="layer-actions">
+                  <button
+                    className={`small toggle ${l.inverted ? "on" : ""}`}
+                    aria-pressed={l.inverted}
+                    aria-label={`Invert layer ${i + 1}`}
+                    onClick={() => onInvert(i, !l.inverted)}
+                    title="Invert: keep the shapes as card and cut away the rest (spray around them)"
+                  >
+                    Invert
+                  </button>
+                  <button
+                    className="small"
+                    disabled={!canExport || exporting !== null}
+                    onClick={() => onDownload(i)}
+                    title="Download this layer as SVG"
+                  >
+                    {exporting === `layer-${i}` ? "…" : "SVG"}
+                  </button>
+                </div>
               </li>
             );
           })}

@@ -110,6 +110,26 @@ try {
   check(false, `layer toggle reprocess: ${e.message.split("\n")[0]}`);
 }
 
+// Invert a layer: reprocesses, layer reports inverted, export filename marks it
+try {
+  const r = processResponse();
+  await page.getByRole("button", { name: "Invert layer 2", exact: true }).click();
+  const json = await (await r).json();
+  check(json.layers[1].inverted === true, "Invert layer 2 → layer 2 inverted");
+  check(json.layers[1].islands_found === json.layers[1].islands_bridged, "inverted layer: all islands bridged");
+  await page.waitForTimeout(300);
+  await shot("07-inverted-composite");
+  await page.getByRole("tab").nth(2).click();
+  await page.waitForTimeout(200);
+  await shot("08-inverted-layer2");
+  await page.getByRole("tab").first().click();
+  const r2 = processResponse();
+  await page.getByRole("button", { name: "Invert layer 2", exact: true }).click();
+  check((await (await r2).json()).layers[1].inverted === false, "Invert toggles back off");
+} catch (e) {
+  check(false, `invert: ${e.message.split("\n")[0]}`);
+}
+
 // Rapid slider drags: no error banner, final state settles
 const speck = page.getByRole("slider", { name: "Speck size", exact: true });
 for (const v of [5, 10, 15, 25, 30, 35, 40]) {

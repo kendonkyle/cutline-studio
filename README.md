@@ -49,6 +49,10 @@ For frontend development with hot reload: run `./run.sh` in one terminal and
   the final piece (the darkest layer has nothing covering it, so its bridges always show). The
   layer list and warnings panel report visible bridge area per layer.
 - A warning appears if the sheet won't fit a ScanNCut mat (305×305 or 305×610 mm).
+- **Invert** (per layer, in the layer list) swaps cut and card inside the image area: the
+  shapes stay as card and everything around them is cut away, so you spray *around* them.
+  Shapes that would fall out are bridged to the sheet like any other island, and inverted
+  layers export as `layer-N-<colour>-inv.svg`.
 
 ## Export
 
