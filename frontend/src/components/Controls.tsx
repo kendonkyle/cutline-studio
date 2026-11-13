@@ -135,6 +135,9 @@ export function Controls({ params, image, result, onChange, onReset, onOpenFile 
             hint="Physical width of the image area" onChange={(v) => onChange({ width_mm: v })} />
           <Slider label="Margin" unit="mm" value={p.margin_mm} min={5} max={50} step={1} decimals={0}
             hint="Card border around the image; holds the registration marks" onChange={(v) => onChange({ margin_mm: v })} />
+          <Slider label="Detail" unit="px" value={p.preview_max_px} min={1000} max={4000} step={250} decimals={0}
+            hint="Processing resolution (long side) for both preview and export. Higher = finer detail, slower."
+            onChange={(v) => onChange({ preview_max_px: Math.round(v) })} />
           {heightMm !== null && (
             <div className="meta">
               Image {p.width_mm.toFixed(0)} × {heightMm.toFixed(0)} mm · Sheet{" "}

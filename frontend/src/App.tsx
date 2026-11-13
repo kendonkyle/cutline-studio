@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { exportAndDownload, processImage, uploadImage } from "./api";
+import { ApiError, exportAndDownload, processImage, uploadImage } from "./api";
 import { Controls } from "./components/Controls";
 import { LayerList } from "./components/LayerList";
 import { Preview, type Tab } from "./components/Preview";
@@ -8,9 +8,13 @@ import { DEFAULT_PARAMS, type LoadedImage, type Params, type ProcessResult } fro
 
 const DEBOUNCE_MS = 250;
 
-/** Params that require a backend round-trip (colours/enabled/substrate are rendered locally). */
-function processKey(p: Params): string {
-  const { layer_colors: _c, layers_enabled: _e, substrate_color: _s, ...rest } = p;
+/**
+ * Fields of the full request that require a backend round-trip. Colours and substrate are
+ * rendered locally; `layers_enabled` is included because disabled layers no longer cover
+ * bridges, which changes bridge visibility and warnings.
+ */
+function processKey(req: Params): string {
+  const { layer_colors: _c, substrate_color: _s, ...rest } = req;
   return JSON.stringify(rest);
 }
 
@@ -60,25 +64,40 @@ export default function App() {
   const paramsRef = useRef(params);
   paramsRef.current = params;
   const abortRef = useRef<AbortController | null>(null);
+  /** id of the currently shown image; responses for any other image are dropped. */
+  const imageIdRef = useRef<string | null>(null);
+  imageIdRef.current = image?.image_id ?? null;
 
-  const key = processKey(params);
+  const abortInFlight = useCallback(() => {
+    abortRef.current?.abort();
+    abortRef.current = null;
+    setBusy(false);
+  }, []);
+
+  // A new image invalidates any request still in flight for the previous one.
+  useEffect(() => abortInFlight, [image, abortInFlight]);
+
+  const key = processKey(requestParams(params));
   useEffect(() => {
     if (!image) return;
+    const imageId = image.image_id;
     const timer = window.setTimeout(() => {
       abortRef.current?.abort();
       const ctrl = new AbortController();
       abortRef.current = ctrl;
       setBusy(true);
       const t0 = performance.now();
-      processImage(image.image_id, requestParamsRef.current(paramsRef.current), ctrl.signal)
+      processImage(imageId, requestParamsRef.current(paramsRef.current), ctrl.signal)
         .then((res) => {
-          if (abortRef.current !== ctrl) return;
+          if (abortRef.current !== ctrl || imageIdRef.current !== imageId) return;
           setResult(res);
           setLastMs(performance.now() - t0);
           setError(null);
         })
         .catch((err: unknown) => {
-          if (ctrl.signal.aborted || abortRef.current !== ctrl) return;
+          if (ctrl.signal.aborted || abortRef.current !== ctrl || imageIdRef.current !== imageId) return;
+          // 409 = superseded by a newer request for this image on the server: keep the previous result.
+          if (err instanceof ApiError && err.status === 409) return;
           setError(`Processing failed: ${err instanceof Error ? err.message : String(err)}`);
         })
         .finally(() => {
@@ -114,12 +133,13 @@ export default function App() {
       setError(`“${file.name}” doesn't look like an image.`);
       return;
     }
-    abortRef.current?.abort();
-    abortRef.current = null;
-    setBusy(false);
+    abortInFlight();
     setUploading(true);
     try {
       const up = await uploadImage(file);
+      // A slider may have started a request for the old image during the upload.
+      abortInFlight();
+      imageIdRef.current = up.image_id;
       setResult(null);
       setLastMs(null);
       setColorOverrides([]);
@@ -133,7 +153,7 @@ export default function App() {
     } finally {
       setUploading(false);
     }
-  }, []);
+  }, [abortInFlight]);
 
   const doExport = useCallback(
     async (layer: number | null) => {

@@ -17,8 +17,8 @@ export interface Params {
   substrate_color: string;
   layer_colors: string[] | null;
   layers_enabled: boolean[] | null;
+  /** Processing resolution (long side, px) — used for both preview and export. */
   preview_max_px: number;
-  export_max_px: number;
 }
 
 export const DEFAULT_PARAMS: Params = {
@@ -40,7 +40,6 @@ export const DEFAULT_PARAMS: Params = {
   layer_colors: null,
   layers_enabled: null,
   preview_max_px: 1500,
-  export_max_px: 3000,
 };
 
 /** Mirrors pipeline.LayerResult. All `_d` strings are SVG path data in sheet mm coords. */
