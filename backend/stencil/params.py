@@ -1,0 +1,27 @@
+"""Processing parameters shared by the API and the pipeline. All lengths in mm."""
+from typing import Literal
+
+from pydantic import BaseModel, Field
+
+MAT_SIZES_MM: list[tuple[float, float]] = [(305, 305), (305, 610)]
+
+
+class Params(BaseModel):
+    width_mm: float = Field(250, ge=20, le=1500)
+    margin_mm: float = Field(15, ge=5, le=50)
+    mode: Literal["photo", "graphic"] = "photo"
+    num_layers: int = Field(4, ge=2, le=8)
+    tone_cuts: list[float] | None = None
+    pre_blur_mm: float = Field(0.5, ge=0, le=5)
+    smooth_mm: float = Field(0.5, ge=0, le=5)
+    min_cut_mm: float = Field(1.5, ge=0, le=10)
+    min_wall_mm: float = Field(2.0, ge=0, le=10)
+    speck_mm2: float = Field(3.0, ge=0, le=100)
+    bridge_mm: float = Field(2.0, ge=0.5, le=10)
+    bridges_per_island: int = Field(1, ge=1, le=3)
+    curve_smoothness: float = Field(1.0, ge=0, le=1.334)
+    substrate_color: str = "#ffffff"
+    layer_colors: list[str] | None = None
+    layers_enabled: list[bool] | None = None
+    preview_max_px: int = Field(1500, ge=200, le=4000)
+    export_max_px: int = Field(3000, ge=200, le=8000)
