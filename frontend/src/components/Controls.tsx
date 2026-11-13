@@ -1,0 +1,218 @@
+import { useEffect, useState, type ReactNode } from "react";
+import type { LoadedImage, Params, ProcessResult } from "../types";
+
+interface SliderProps {
+  label: string;
+  value: number;
+  min: number;
+  max: number;
+  step: number;
+  unit?: string;
+  decimals?: number;
+  hint?: string;
+  onChange: (v: number) => void;
+}
+
+function clamp(v: number, lo: number, hi: number) {
+  return Math.min(hi, Math.max(lo, v));
+}
+
+export function Slider({ label, value, min, max, step, unit, decimals = 1, hint, onChange }: SliderProps) {
+  const fmt = (v: number) => (decimals === 0 ? String(Math.round(v)) : v.toFixed(decimals));
+  const [text, setText] = useState(fmt(value));
+  const [editing, setEditing] = useState(false);
+  useEffect(() => {
+    if (!editing) setText(fmt(value));
+  }, [value, editing, decimals]);
+
+  const commit = (raw: string) => {
+    const n = Number(raw);
+    if (raw.trim() !== "" && Number.isFinite(n)) onChange(clamp(n, min, max));
+  };
+
+  return (
+    <div className="slider" title={hint}>
+      <div className="slider-head">
+        <label>{label}</label>
+        <span className="readout">
+          <input
+            type="text"
+            inputMode="decimal"
+            aria-label={`${label} value`}
+            value={text}
+            onFocus={() => setEditing(true)}
+            onChange={(e) => {
+              setText(e.target.value);
+              commit(e.target.value);
+            }}
+            onBlur={() => {
+              setEditing(false);
+              setText(fmt(value));
+            }}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") (e.target as HTMLInputElement).blur();
+            }}
+          />
+          {unit && <span className="unit">{unit}</span>}
+        </span>
+      </div>
+      <input
+        type="range"
+        min={min}
+        max={max}
+        step={step}
+        value={value}
+        aria-label={label}
+        onChange={(e) => onChange(Number(e.target.value))}
+      />
+    </div>
+  );
+}
+
+function Group({ title, children, defaultOpen = true }: { title: string; children: ReactNode; defaultOpen?: boolean }) {
+  return (
+    <details className="group" open={defaultOpen}>
+      <summary>{title}</summary>
+      <div className="group-body">{children}</div>
+    </details>
+  );
+}
+
+function evenCuts(n: number): number[] {
+  return Array.from({ length: n - 1 }, (_, j) => (j + 1) / n);
+}
+
+interface ControlsProps {
+  params: Params;
+  image: LoadedImage | null;
+  result: ProcessResult | null;
+  onChange: (patch: Partial<Params>) => void;
+  onReset: () => void;
+  onOpenFile: (file: File) => void;
+}
+
+export function Controls({ params, image, result, onChange, onReset, onOpenFile }: ControlsProps) {
+  const p = params;
+  const nCuts = p.num_layers - 1;
+  const resultCuts = result && result.tone_cuts.length === nCuts ? result.tone_cuts : null;
+  const cuts = p.tone_cuts && p.tone_cuts.length === nCuts ? p.tone_cuts : resultCuts ?? evenCuts(p.num_layers);
+
+  const setCut = (i: number, v: number) => {
+    const next = [...cuts];
+    const lo = i > 0 ? next[i - 1] + 0.005 : 0;
+    const hi = i < next.length - 1 ? next[i + 1] - 0.005 : 1;
+    next[i] = clamp(v, lo, hi);
+    onChange({ tone_cuts: next });
+  };
+
+  const heightMm = image ? (p.width_mm * image.height_px) / image.width_px : null;
+
+  return (
+    <aside className="sidebar">
+      <div className="sidebar-scroll">
+        <Group title="Image & size">
+          <label className="file-button">
+            <input
+              type="file"
+              accept="image/png,image/jpeg,image/webp,image/bmp,image/tiff"
+              onChange={(e) => {
+                const f = e.target.files?.[0];
+                if (f) onOpenFile(f);
+                e.target.value = "";
+              }}
+            />
+            {image ? "Open another image…" : "Open image…"}
+          </label>
+          {image && (
+            <div className="meta">
+              <div className="filename" title={image.name}>{image.name}</div>
+              <div>
+                {image.width_px} × {image.height_px} px
+              </div>
+            </div>
+          )}
+          <Slider label="Width" unit="mm" value={p.width_mm} min={20} max={1000} step={1} decimals={0}
+            hint="Physical width of the image area" onChange={(v) => onChange({ width_mm: v })} />
+          <Slider label="Margin" unit="mm" value={p.margin_mm} min={5} max={50} step={1} decimals={0}
+            hint="Card border around the image; holds the registration marks" onChange={(v) => onChange({ margin_mm: v })} />
+          {heightMm !== null && (
+            <div className="meta">
+              Image {p.width_mm.toFixed(0)} × {heightMm.toFixed(0)} mm · Sheet{" "}
+              {(p.width_mm + 2 * p.margin_mm).toFixed(0)} × {(heightMm + 2 * p.margin_mm).toFixed(0)} mm
+            </div>
+          )}
+        </Group>
+
+        <Group title="Separation">
+          <div className="field">
+            <label>Mode</label>
+            <div className="segmented" role="radiogroup" aria-label="Mode">
+              {(["photo", "graphic"] as const).map((m) => (
+                <button
+                  key={m}
+                  role="radio"
+                  aria-checked={p.mode === m}
+                  className={p.mode === m ? "active" : ""}
+                  onClick={() => p.mode !== m && onChange({ mode: m, tone_cuts: null })}
+                >
+                  {m === "photo" ? "Photo" : "Graphic"}
+                </button>
+              ))}
+            </div>
+          </div>
+          <Slider label="Layers" value={p.num_layers} min={2} max={8} step={1} decimals={0}
+            onChange={(v) => v !== p.num_layers && onChange({ num_layers: v, tone_cuts: null })} />
+          {p.mode === "photo" && (
+            <div className="tone-cuts">
+              <div className="field-row">
+                <label>Tone cuts</label>
+                <button className="small" disabled={p.tone_cuts === null} onClick={() => onChange({ tone_cuts: null })}
+                  title="Use automatic (equal-area) tone boundaries">
+                  Auto
+                </button>
+              </div>
+              {cuts.map((c, i) => (
+                <Slider key={`${p.num_layers}-${i}`} label={`Cut ${i + 1}`} unit="%" value={Math.round(c * 1000) / 10}
+                  min={0} max={100} step={0.5} decimals={1} onChange={(v) => setCut(i, v / 100)} />
+              ))}
+            </div>
+          )}
+          <Slider label="Pre-blur" unit="mm" value={p.pre_blur_mm} min={0} max={5} step={0.1}
+            hint="Blur before separation; reduces noise" onChange={(v) => onChange({ pre_blur_mm: v })} />
+        </Group>
+
+        <Group title="Cleanup">
+          <Slider label="Smooth edges" unit="mm" value={p.smooth_mm} min={0} max={5} step={0.1}
+            onChange={(v) => onChange({ smooth_mm: v })} />
+          <Slider label="Curve smoothness" value={p.curve_smoothness} min={0} max={1.334} step={0.01} decimals={2}
+            hint="Potrace corner threshold: 0 = sharp polygons, 1.33 = very round" onChange={(v) => onChange({ curve_smoothness: v })} />
+          <Slider label="Min cut width" unit="mm" value={p.min_cut_mm} min={0} max={10} step={0.1}
+            hint="Thinner cut-outs are widened" onChange={(v) => onChange({ min_cut_mm: v })} />
+          <Slider label="Min wall width" unit="mm" value={p.min_wall_mm} min={0} max={10} step={0.1}
+            hint="Thinner card strips are cut away" onChange={(v) => onChange({ min_wall_mm: v })} />
+          <Slider label="Speck size" unit="mm²" value={p.speck_mm2} min={0} max={100} step={0.5}
+            hint="Paint specks and card holes smaller than this are removed" onChange={(v) => onChange({ speck_mm2: v })} />
+        </Group>
+
+        <Group title="Bridges">
+          <Slider label="Bridge width" unit="mm" value={p.bridge_mm} min={0.5} max={10} step={0.1}
+            onChange={(v) => onChange({ bridge_mm: v })} />
+          <Slider label="Bridges per island" value={p.bridges_per_island} min={1} max={3} step={1} decimals={0}
+            onChange={(v) => onChange({ bridges_per_island: v })} />
+        </Group>
+
+        <Group title="Colours">
+          <div className="field-row">
+            <label htmlFor="substrate">Substrate</label>
+            <input id="substrate" type="color" value={p.substrate_color}
+              onChange={(e) => onChange({ substrate_color: e.target.value })} />
+          </div>
+          <p className="hint">Layer colours are set in the layer list.</p>
+        </Group>
+      </div>
+      <div className="sidebar-foot">
+        <button onClick={onReset}>Reset to defaults</button>
+      </div>
+    </aside>
+  );
+}

@@ -1,0 +1,215 @@
+import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent } from "react";
+import { originalImageUrl } from "../api";
+import { registrationMarksD } from "../geometry";
+import type { LoadedImage, ProcessResult } from "../types";
+
+export type Tab = { kind: "composite" } | { kind: "layer"; index: number } | { kind: "original" };
+
+const CARD = "#d9c7a7";
+const CUT = "#222222";
+const BRIDGE = "rgba(40, 110, 255, 0.75)";
+const VISIBLE_BRIDGE = "#e5262b";
+
+interface PreviewProps {
+  tab: Tab;
+  onTab: (t: Tab) => void;
+  image: LoadedImage | null;
+  result: ProcessResult | null;
+  colors: string[];
+  enabled: boolean[];
+  substrate: string;
+  busy: boolean;
+  lastMs: number | null;
+  uploading: boolean;
+  onOpenFile: (f: File) => void;
+}
+
+interface View {
+  scale: number;
+  tx: number;
+  ty: number;
+}
+const IDENTITY: View = { scale: 1, tx: 0, ty: 0 };
+
+export function Preview(props: PreviewProps) {
+  const { tab, onTab, image, result, colors, enabled, substrate, busy, lastMs, uploading, onOpenFile } = props;
+  const [view, setView] = useState<View>(IDENTITY);
+  const [dragOver, setDragOver] = useState(false);
+  const viewportRef = useRef<HTMLDivElement>(null);
+  const panRef = useRef<{ x: number; y: number; tx: number; ty: number; id: number } | null>(null);
+
+  useEffect(() => setView(IDENTITY), [image?.image_id]);
+
+  // Wheel zoom (non-passive so we can preventDefault page scroll).
+  useEffect(() => {
+    const el = viewportRef.current;
+    if (!el) return;
+    const onWheel = (e: WheelEvent) => {
+      e.preventDefault();
+      const rect = el.getBoundingClientRect();
+      const mx = e.clientX - rect.left;
+      const my = e.clientY - rect.top;
+      const factor = Math.exp(-e.deltaY * (e.deltaMode === 1 ? 0.05 : 0.0015));
+      setView((v) => {
+        const scale = Math.min(40, Math.max(0.2, v.scale * factor));
+        const k = scale / v.scale;
+        return { scale, tx: mx - (mx - v.tx) * k, ty: my - (my - v.ty) * k };
+      });
+    };
+    el.addEventListener("wheel", onWheel, { passive: false });
+    return () => el.removeEventListener("wheel", onWheel);
+  }, []);
+
+  const onPointerDown = useCallback(
+    (e: React.PointerEvent) => {
+      if (e.button !== 0) return;
+      (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+      panRef.current = { x: e.clientX, y: e.clientY, tx: view.tx, ty: view.ty, id: e.pointerId };
+    },
+    [view.tx, view.ty],
+  );
+  const onPointerMove = (e: React.PointerEvent) => {
+    const p = panRef.current;
+    if (!p || p.id !== e.pointerId) return;
+    setView((v) => ({ ...v, tx: p.tx + e.clientX - p.x, ty: p.ty + e.clientY - p.y }));
+  };
+  const onPointerUp = (e: React.PointerEvent) => {
+    if (panRef.current?.id === e.pointerId) panRef.current = null;
+  };
+
+  const onDrop = (e: DragEvent) => {
+    e.preventDefault();
+    setDragOver(false);
+    const f = e.dataTransfer.files?.[0];
+    if (f) onOpenFile(f);
+  };
+
+  const marksD = useMemo(
+    () => (result ? registrationMarksD(result.sheet_w_mm, result.sheet_h_mm, result.margin_mm) : ""),
+    [result],
+  );
+
+  const nLayers = result?.layers.length ?? 0;
+  const layerTab = tab.kind === "layer" && tab.index < nLayers ? tab.index : null;
+
+  let content: React.ReactNode = null;
+  if (!image) {
+    content = (
+      <div className="empty">
+        <div className="empty-icon">⬚</div>
+        <p>
+          <strong>Drop an image here</strong> or use “Open image…”
+        </p>
+        <p className="muted">PNG or JPEG. The image is processed locally.</p>
+      </div>
+    );
+  } else if (tab.kind === "original") {
+    content = <img className="original" src={originalImageUrl(image.image_id)} alt={image.name} draggable={false} />;
+  } else if (!result) {
+    content = <div className="empty muted">{uploading ? "Uploading…" : "Processing…"}</div>;
+  } else {
+    const { sheet_w_mm: W, sheet_h_mm: H, margin_mm: M, image_w_mm: IW, image_h_mm: IH } = result;
+    content = (
+      <svg
+        className="sheet"
+        viewBox={`0 0 ${W} ${H}`}
+        preserveAspectRatio="xMidYMid meet"
+        xmlns="http://www.w3.org/2000/svg"
+      >
+        {layerTab === null ? (
+          <g>
+            <rect x={0} y={0} width={W} height={H} fill={substrate} />
+            {result.layers.map((l, i) =>
+              enabled[i] && l.paint_d ? (
+                <path key={i} d={l.paint_d} fill={colors[i]} fillRule="evenodd" />
+              ) : null,
+            )}
+            <rect x={0} y={0} width={W} height={H} fill="none" className="sheet-outline" vectorEffect="non-scaling-stroke" />
+          </g>
+        ) : (
+          <g>
+            <rect x={0} y={0} width={W} height={H} fill={CARD} />
+            <rect x={M} y={M} width={IW} height={IH} fill="none" className="image-outline" vectorEffect="non-scaling-stroke" />
+            {result.layers[layerTab].paint_d && (
+              <path d={result.layers[layerTab].paint_d} fill={CUT} fillRule="evenodd" />
+            )}
+            {result.layers[layerTab].bridges_d && (
+              <path d={result.layers[layerTab].bridges_d} fill={BRIDGE} fillRule="evenodd" />
+            )}
+            {result.layers[layerTab].visible_bridges_d && (
+              <path d={result.layers[layerTab].visible_bridges_d} fill={VISIBLE_BRIDGE} fillRule="evenodd" />
+            )}
+            <path d={marksD} fill={CUT} />
+            <rect x={0} y={0} width={W} height={H} fill="none" stroke="#000" strokeWidth={1.5} vectorEffect="non-scaling-stroke" />
+          </g>
+        )}
+      </svg>
+    );
+  }
+
+  return (
+    <section className="preview">
+      <div className="tabs" role="tablist">
+        <button role="tab" aria-selected={tab.kind === "composite"} className={tab.kind === "composite" ? "active" : ""}
+          onClick={() => onTab({ kind: "composite" })}>
+          Composite
+        </button>
+        {Array.from({ length: nLayers }, (_, i) => (
+          <button key={i} role="tab" aria-selected={layerTab === i} className={layerTab === i ? "active" : ""}
+            onClick={() => onTab({ kind: "layer", index: i })}>
+            <span className="tab-swatch" style={{ background: colors[i] }} />
+            Layer {i + 1}
+          </button>
+        ))}
+        <button role="tab" aria-selected={tab.kind === "original"} className={tab.kind === "original" ? "active" : ""}
+          onClick={() => onTab({ kind: "original" })}>
+          Original
+        </button>
+        <div className="tabs-spacer" />
+        <div className={`status ${busy ? "busy" : ""}`} title={timingTitle(result)}>
+          {uploading ? "uploading…" : busy ? "processing…" : lastMs !== null ? `${Math.round(lastMs)} ms` : ""}
+        </div>
+      </div>
+      <div
+        ref={viewportRef}
+        className={`viewport ${dragOver ? "drag-over" : ""} ${image ? "pannable" : ""}`}
+        onDragOver={(e) => {
+          e.preventDefault();
+          setDragOver(true);
+        }}
+        onDragLeave={() => setDragOver(false)}
+        onDrop={onDrop}
+        onPointerDown={image ? onPointerDown : undefined}
+        onPointerMove={onPointerMove}
+        onPointerUp={onPointerUp}
+        onPointerCancel={onPointerUp}
+        onDoubleClick={() => setView(IDENTITY)}
+      >
+        <div
+          className="stage"
+          style={{ transform: `translate(${view.tx}px, ${view.ty}px) scale(${view.scale})` }}
+        >
+          {content}
+        </div>
+        {image && (
+          <div className="viewport-hint">
+            {layerTab !== null && (
+              <span className="legend">
+                <i style={{ background: CARD }} /> card <i style={{ background: CUT }} /> cut
+                <i style={{ background: BRIDGE }} /> bridge <i style={{ background: VISIBLE_BRIDGE }} /> visible bridge
+              </span>
+            )}
+            <span>{Math.round(view.scale * 100)}% · wheel to zoom, drag to pan, double-click to fit</span>
+          </div>
+        )}
+      </div>
+    </section>
+  );
+}
+
+function timingTitle(result: ProcessResult | null): string | undefined {
+  if (!result) return undefined;
+  const entries = Object.entries(result.timing_ms);
+  if (!entries.length) return undefined;
+  return "Server timing:\n" + entries.map(([k, v]) => `${k}: ${Math.round(v)} ms`).join("\n");
+}
