@@ -15,6 +15,9 @@ from fastapi.staticfiles import StaticFiles
 from PIL import Image
 from pydantic import BaseModel, Field
 
+from cutfile.api import configure as configure_cutfile
+from cutfile.api import router as cutfile_router
+
 from .export import build_zip
 from .params import Params
 from .pipeline import Pipeline, Superseded
@@ -127,6 +130,10 @@ def export(req: ExportRequest):
     return Response(svg, media_type="image/svg+xml",
                     headers={"Content-Disposition": f'attachment; filename="{name}"'})
 
+
+# Cut File Maker: /api/cut/*; data in $CUTFILE_DATA_DIR or <repo>/data/cutfile.
+configure_cutfile()
+app.include_router(cutfile_router)
 
 # Mounted last so /api routes take precedence.
 if FRONTEND_DIST.is_dir():

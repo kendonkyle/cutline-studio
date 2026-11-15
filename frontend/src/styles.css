@@ -67,6 +67,20 @@ button:focus-visible, input:focus-visible, summary:focus-visible { outline: 2px 
 .muted { color: var(--muted); }
 .pad { padding: 8px 12px; margin: 0; }
 
+/* Shell: global app bar + switcher (plain links, not tabs) */
+.shell { display: flex; flex-direction: column; height: 100%; }
+.appbar { display: flex; align-items: center; gap: 14px; padding: 0 16px; height: 44px; flex: none; border-bottom: 1px solid var(--border); background: var(--panel); }
+.appbar-logo { font-size: 18px; color: var(--accent); }
+.appbar-nav { display: flex; align-items: stretch; gap: 4px; align-self: stretch; }
+.appbar-nav a { display: flex; align-items: center; padding: 0 10px; font-weight: 600; font-size: 15px; color: var(--muted); text-decoration: none; border-bottom: 2px solid transparent; margin-bottom: -1px; }
+.appbar-nav a:hover { color: var(--text); }
+.appbar-nav a.active { color: var(--text); border-bottom-color: var(--accent); }
+.appbar-nav a:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.appbar-sub { font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.shell-body { flex: 1; min-height: 0; position: relative; }
+.shell-app { height: 100%; }
+.shell-app[hidden] { display: none; }
+
 .app { display: flex; flex-direction: column; height: 100%; }
 .topbar { display: flex; align-items: baseline; gap: 12px; padding: 10px 16px; border-bottom: 1px solid var(--border); background: var(--panel); }
 .topbar h1 { font-size: 16px; margin: 0; }

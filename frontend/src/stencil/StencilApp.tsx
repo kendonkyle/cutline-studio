@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ApiError, exportAndDownload, processImage, uploadImage } from "./api";
-import { Controls } from "./components/Controls";
-import { LayerList } from "./components/LayerList";
-import { Preview, type Tab } from "./components/Preview";
-import { Warnings } from "./components/Warnings";
-import { DEFAULT_PARAMS, type LoadedImage, type Params, type ProcessResult } from "./types";
+import { ApiError, exportAndDownload, processImage, uploadImage } from "../api";
+import { Controls } from "../components/Controls";
+import { LayerList } from "../components/LayerList";
+import { Preview, type Tab } from "../components/Preview";
+import { Warnings } from "../components/Warnings";
+import { DEFAULT_PARAMS, type LoadedImage, type Params, type ProcessResult } from "../types";
 
 const DEBOUNCE_MS = 250;
 
@@ -18,7 +18,7 @@ function processKey(req: Params): string {
   return JSON.stringify(rest);
 }
 
-export default function App() {
+export default function StencilApp() {
   const [image, setImage] = useState<LoadedImage | null>(null);
   const [params, setParams] = useState<Params>(DEFAULT_PARAMS);
   const [colorOverrides, setColorOverrides] = useState<(string | undefined)[]>([]);
@@ -179,10 +179,6 @@ export default function App() {
 
   return (
     <div className="app">
-      <header className="topbar">
-        <h1>Stencil Creator</h1>
-        <span className="muted">multi-layer spray stencils for ScanNCut</span>
-      </header>
       {error && (
         <div className="banner error" role="alert">
           <span>{error}</span>

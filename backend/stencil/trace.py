@@ -95,10 +95,12 @@ def trace_mask(
     px_per_mm: float,
     curve_smoothness: float,
     offset_mm: tuple[float, float] = (0, 0),
+    turdsize: int = 2,
 ) -> str:
     """Trace a boolean paint mask to an SVG path `d` in mm (y-down, absolute, offset).
 
-    Pixel (i, j) covers x in [j, j+1]/px_per_mm and y in [i, i+1]/px_per_mm."""
+    Pixel (i, j) covers x in [j, j+1]/px_per_mm and y in [i, i+1]/px_per_mm.
+    `turdsize`: potrace drops paths enclosing at most this many pixels."""
     mask = np.asarray(mask).astype(bool, copy=False)
     if mask.ndim != 2 or mask.size == 0 or not mask.any():
         return ""
@@ -112,7 +114,7 @@ def trace_mask(
         exe, "-b", "svg",
         "--alphamax", str(float(curve_smoothness)),
         "--opttolerance", "0.2",
-        "--turdsize", "2",
+        "--turdsize", str(max(0, int(turdsize))),
         "--flat",
         "-o", "-",
     ]
