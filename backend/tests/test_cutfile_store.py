@@ -128,6 +128,18 @@ def test_state_unknown_blob_rejected(store):
     assert store.save_state(p.id, ProjectState(marks=h, touchups=h)).state.marks == h
 
 
+def test_state_blob_size_must_match_rotation(store):
+    p = store.create(small_png(), "r")  # 60×40
+    h = store.put_blob(p.id, small_png())  # 60×40 raster
+    with pytest.raises(ValueError, match="size mismatch"):
+        store.save_state(p.id, ProjectState(rotations=1, touchups=h))
+    with pytest.raises(ValueError, match="size mismatch"):
+        store.save_state(p.id, ProjectState(rotations=3, marks=h))
+    assert store.save_state(p.id, ProjectState(rotations=2, touchups=h)).state.touchups == h
+    rotated = store.put_blob(p.id, png_bytes(np.zeros((60, 40, 4), np.uint8), "RGBA"))  # 40×60
+    assert store.save_state(p.id, ProjectState(rotations=1, marks=rotated)).state.marks == rotated
+
+
 def test_blob_roundtrip_and_png_validation(store):
     p = store.create(small_png(), "b")
     data = small_png()

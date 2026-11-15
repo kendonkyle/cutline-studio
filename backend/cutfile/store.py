@@ -195,9 +195,19 @@ class ProjectStore:
             shutil.rmtree(self._dir(project_id))
 
     def save_state(self, project_id: str, state: ProjectState) -> Project:
-        for h in (state.marks, state.touchups):
-            if h is not None and not self.has_blob(project_id, h):
-                raise ValueError(f"unknown blob {h!r}")
+        """Persist state. Rejects (ValueError) unknown blobs and blobs whose size doesn't match
+        the image at state.rotations, so a saved project can always be rendered."""
+        meta = self._read_meta(project_id)
+        w, h = int(meta["width"]), int(meta["height"])
+        want = (h, w) if state.rotations % 2 else (w, h)
+        for blob in (state.marks, state.touchups):
+            if blob is None:
+                continue
+            if not self.has_blob(project_id, blob):
+                raise ValueError(f"unknown blob {blob!r}")
+            with Image.open(self._blob_path(project_id, blob)) as im:  # reads the header only
+                if im.size != want:
+                    raise ValueError("blob size mismatch")
         with self._lock:
             meta = self._read_meta(project_id)
             meta["state"] = state.model_dump()

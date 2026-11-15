@@ -26,6 +26,8 @@ const step = async (name, fn) => {
 };
 
 const RED = [229, 57, 53]; // palette "Red" (src/cutfile/palette.ts)
+const BLUE = [30, 99, 233];
+const GREEN = [46, 160, 67];
 const sameRgb = (a, b) => a[0] === b[0] && a[1] === b[1] && a[2] === b[2];
 const exported = (json) => json.layers.filter((l) => l.visible && l.d.trim() !== "").length;
 
@@ -251,6 +253,97 @@ await step("rotate", async () => {
   check(back.json.width === prev.json.width && back.json.height === prev.json.height, "Undo restores width/height");
   check(back.state.touchups === prev.state.touchups && back.state.marks === prev.state.marks, "Undo restores the previous touchup/mark rasters");
   await settle();
+});
+
+/** Delay raster uploads (POST …/blobs) so races with in-flight uploads happen deterministically. */
+const BLOB_POST = /\/api\/cut\/projects\/[0-9a-f]+\/blobs$/;
+let blobDelayMs = 0;
+await page.route(BLOB_POST, async (route) => {
+  if (blobDelayMs) await new Promise((r) => setTimeout(r, blobDelayMs));
+  await route.continue();
+});
+const slowBlobs = async () => {
+  blobDelayMs = 800;
+};
+const fastBlobs = async () => {
+  blobDelayMs = 0;
+};
+
+// 9b. Painting immediately after Rotate (while its uploads are in flight) must not corrupt the
+// rasters: renders keep working and the saved state stays renderable.
+await step("rotate then paint immediately", async () => {
+  const prev = await settle();
+  const rot = prev.state.rotations;
+  await button("Paintbrush").click();
+  const b = await stageBox();
+  await slowBlobs();
+  await button("Rotate clockwise").click();
+  await drag(b.x + b.width * 0.4, b.y + b.height * 0.4, b.x + b.width * 0.5, b.y + b.height * 0.45);
+  await page.waitForTimeout(1200);
+  await fastBlobs();
+  const last = await settle();
+  check(last.state.rotations === (rot + 1) % 4, "rotation applied");
+  check(last.json.width === prev.json.height && last.json.height === prev.json.width, "render after rotate+paint has rotated size");
+  check((await page.locator("[role=alert]").count()) === 0, "no error after rotate+paint");
+  await page.waitForTimeout(1500); // autosave
+  const saved = await page.evaluate(async (id) => (await fetch(`/api/cut/projects/${id}`)).json(), projectId);
+  const res = await page.evaluate(
+    async ([id, st]) => (await fetch(`/api/cut/projects/${id}/render`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(st) })).status,
+    [projectId, saved.state],
+  );
+  check(res === 200, `saved state renders (status ${res})`);
+  const r2 = waitRender((s) => s.rotations === rot);
+  await button("Undo").click(); // undo the stroke (if it landed)…
+  await page.waitForTimeout(100);
+  if ((await settle()).state.rotations !== rot) await button("Undo").click(); // …and the rotate
+  await r2;
+  await settle();
+});
+
+/** Leave the editor for the dashboard, reopen the project, and return its first settled render. */
+async function reopen() {
+  await page.getByRole("link", { name: "My Projects" }).click();
+  await page.getByRole("heading", { name: "My Projects" }).waitFor();
+  const card = page.locator("li.project-card", { has: page.locator(`a[href="#/cut/p/${projectId}"]`) });
+  await card.waitFor({ timeout: 10000 });
+  const r = waitRender();
+  await card.locator(`a[href="#/cut/p/${projectId}"]`).first().click();
+  await r;
+  return settle();
+}
+
+// 9c. Leaving right after a stroke (upload still in flight) keeps the stroke.
+await step("leave mid-upload keeps the stroke", async () => {
+  await settle();
+  await openDisclosure("Touchups");
+  await button("Touchup Color").click();
+  await button("Blue").click();
+  await button("Paintbrush").click();
+  const b = await stageBox();
+  await slowBlobs();
+  await drag(b.x + b.width * 0.3, b.y + b.height * 0.3, b.x + b.width * 0.45, b.y + b.height * 0.35);
+  const back = await reopen(); // clicks My Projects while the upload is still in flight
+  await fastBlobs();
+  check(back.state.layers.some((l) => sameRgb(l.color, BLUE)), "stroke made just before leaving is saved (blue layer after reopen)");
+});
+
+// 9d. Undo inside the autosave debounce, then leave: the undone stroke must not come back.
+await step("undo before autosave, then leave", async () => {
+  const before = (await settle()).state;
+  await openDisclosure("Touchups");
+  await button("Touchup Color").click();
+  await button("Green").click();
+  await button("Paintbrush").click();
+  const b = await stageBox();
+  await drag(b.x + b.width * 0.6, b.y + b.height * 0.3, b.x + b.width * 0.7, b.y + b.height * 0.35);
+  await page.waitForFunction(() => {
+    const u = [...document.querySelectorAll("button")].find((x) => x.textContent?.trim().endsWith("Undo"));
+    return u && !u.disabled;
+  }, null, { timeout: 10000 });
+  await button("Undo").click();
+  const back = await reopen();
+  check(!back.state.layers.some((l) => sameRgb(l.color, GREEN)), "undone stroke is not saved");
+  check(back.state.touchups === before.touchups, "reopened state matches the pre-stroke touchups");
 });
 
 // 10. Download → Download SVG.

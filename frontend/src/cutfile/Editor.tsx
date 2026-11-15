@@ -60,6 +60,7 @@ export function Editor({ id, view: page }: { id: string; view: "edit" | "downloa
   const [rastersReady, setRastersReady] = useState(false);
   const [overlayLive, setOverlayLive] = useState(false);
   const [pending, setPending] = useState(0);
+  const [renderRetry, setRenderRetry] = useState(0);
   const [view, setView] = useState<View>(DEFAULT_VIEW);
 
   const viewportRef = useRef<HTMLDivElement>(null);
@@ -68,15 +69,24 @@ export function Editor({ id, view: page }: { id: string; view: "edit" | "downloa
   const washCanvasRef = useRef<HTMLCanvasElement>(null);
   const touchRef = useRef<RasterSlot | null>(null);
   const marksRef = useRef<RasterSlot | null>(null);
-  /** hash → decoded raster. Entries are never mutated: slots always hold clones. */
-  const blobCache = useRef(new Map<string, ImageData>());
+  /**
+   * hash → PNG blob for rasters this tab committed or fetched. PNGs (not decoded ImageData) keep
+   * memory small; entries no longer referenced by any history state are evicted.
+   */
+  const blobCache = useRef(new Map<string, Blob>());
   const chainRef = useRef<Promise<void>>(Promise.resolve());
+  /** Queued rotations/clears that will replace a raster slot: strokes and fills wait for them. */
+  const swapPendingRef = useRef(0);
   const strokeRef = useRef<{ kind: RasterKind; x: number; y: number; rgba: RGBA; radius: number } | null>(null);
   const rasterPngRef = useRef<{ src: string; img: ImageData } | null>(null);
   const abortRef = useRef<AbortController | null>(null);
-  const savedKeyRef = useRef<string | null>(null);
+  /** Key of the last state sent to (or loaded from) the server. */
+  const requestedKeyRef = useRef<string | null>(null);
+  const saveChainRef = useRef<Promise<unknown>>(Promise.resolve());
   const pendingSaveRef = useRef<ProjectState | null>(null);
   const pendingPreviewRef = useRef<string | null>(null);
+  /** Latest state including applies made by queued tasks (kept current even after unmount). */
+  const liveStateRef = useRef<ProjectState>(present);
 
   const dims = useMemo(() => {
     if (!project) return null;
@@ -89,9 +99,24 @@ export function Editor({ id, view: page }: { id: string; view: "edit" | "downloa
   const slotRef = (kind: RasterKind) => (kind === "touchups" ? touchRef : marksRef);
   const bump = useCallback(() => setRasterVersion((v) => v + 1), []);
 
-  const apply = useCallback(
-    (fn: (s: ProjectState) => ProjectState, coalesce?: string) => dispatch({ type: "apply", fn, coalesce, now: Date.now() }),
-    [],
+  useEffect(() => {
+    liveStateRef.current = present;
+  }, [present]);
+
+  const apply = useCallback((fn: (s: ProjectState) => ProjectState, coalesce?: string) => {
+    liveStateRef.current = fn(liveStateRef.current);
+    dispatch({ type: "apply", fn, coalesce, now: Date.now() });
+  }, []);
+
+  /** Serialised save; saves land on the server in the order they were requested. */
+  const persist = useCallback(
+    (s: ProjectState, keepalive = false) => {
+      requestedKeyRef.current = JSON.stringify(s);
+      const p = saveChainRef.current.then(() => saveState(id, s, keepalive));
+      saveChainRef.current = p.catch(() => {});
+      return trackWrite(p);
+    },
+    [id],
   );
 
   /** Serialises raster commits/rotations so their state updates land in stroke order. */
@@ -112,7 +137,8 @@ export function Editor({ id, view: page }: { id: string; view: "edit" | "downloa
         if (cancelled) return;
         const { state, ...summary } = p;
         const merged: ProjectState = { ...DEFAULT_STATE, ...state };
-        savedKeyRef.current = JSON.stringify(merged);
+        requestedKeyRef.current = JSON.stringify(merged);
+        liveStateRef.current = merged;
         dispatch({ type: "reset", state: merged });
         setProject(summary);
       })
@@ -127,8 +153,10 @@ export function Editor({ id, view: page }: { id: string; view: "edit" | "downloa
   }, [id]);
 
   // ------------------------------------------------------------------ rasters ⇄ state hashes
+  // Loads rasters when the state's hashes differ from the slots (open, undo, redo). Never runs
+  // while edits are queued: those tasks own the slots and keep slot hashes in step with state.
   useEffect(() => {
-    if (!dims) return;
+    if (!dims || pending > 0) return;
     const wanted: [RasterKind, string | null][] = [
       ["touchups", present.touchups],
       ["marks", present.marks],
@@ -142,7 +170,7 @@ export function Editor({ id, view: page }: { id: string; view: "edit" | "downloa
       return;
     }
     let cancelled = false;
-    if (needs.some(([, hash]) => hash && !blobCache.current.has(hash))) setRastersReady(false);
+    if (needs.some(([, hash]) => hash)) setRastersReady(false);
     (async () => {
       const loaded: [RasterKind, RasterSlot][] = [];
       for (const [kind, hash] of needs) {
@@ -150,13 +178,14 @@ export function Editor({ id, view: page }: { id: string; view: "edit" | "downloa
           loaded.push([kind, { img: blankImage(dims.w, dims.h), hash: null }]);
           continue;
         }
-        let img = blobCache.current.get(hash);
-        if (!img) {
-          img = await decodePng(await fetchBlob(id, hash));
-          blobCache.current.set(hash, img);
+        let blob = blobCache.current.get(hash);
+        if (!blob) {
+          blob = await fetchBlob(id, hash);
+          blobCache.current.set(hash, blob);
         }
+        const img = await decodePng(blob);
         if (img.width !== dims.w || img.height !== dims.h) throw new Error(`the stored ${kind} don't match the image size`);
-        loaded.push([kind, { img: cloneImage(img), hash }]);
+        loaded.push([kind, { img, hash }]);
       }
       if (cancelled) return;
       for (const [kind, slot] of loaded) {
@@ -171,7 +200,17 @@ export function Editor({ id, view: page }: { id: string; view: "edit" | "downloa
     return () => {
       cancelled = true;
     };
-  }, [id, present.touchups, present.marks, dims, bump]);
+  }, [id, present.touchups, present.marks, dims, pending, bump]);
+
+  // Drop cached PNGs no history state references any more.
+  useEffect(() => {
+    const keep = new Set<string>();
+    for (const s of [...hist.past, hist.present, ...hist.future]) {
+      if (s.touchups) keep.add(s.touchups);
+      if (s.marks) keep.add(s.marks);
+    }
+    for (const k of [...blobCache.current.keys()]) if (!keep.has(k)) blobCache.current.delete(k);
+  }, [hist]);
 
   // ------------------------------------------------------------------ overlay canvases
   const paintCanvas = useCallback((kind: RasterKind, rect?: Rect | null) => {
@@ -214,8 +253,12 @@ export function Editor({ id, view: page }: { id: string; view: "edit" | "downloa
         })
         .catch((err) => {
           if (ctrl.signal.aborted || abortRef.current !== ctrl || isAbort(err)) return;
-          // 409 = superseded by a newer render on the server: keep the last result.
-          if (err instanceof ApiError && err.status === 409) return;
+          // 409 = superseded on the server. Our own newer request aborts this one, so reaching here
+          // means another tab rendered this project: try again shortly rather than stay stale.
+          if (err instanceof ApiError && err.status === 409) {
+            window.setTimeout(() => setRenderRetry((n) => n + 1), 300 + Math.random() * 400);
+            return;
+          }
           setError(`Rendering failed: ${errMsg(err)}`);
         })
         .finally(() => {
@@ -226,7 +269,7 @@ export function Editor({ id, view: page }: { id: string; view: "edit" | "downloa
         });
     }, RENDER_DEBOUNCE_MS);
     return () => window.clearTimeout(timer);
-  }, [id, project, stateKey]);
+  }, [id, project, stateKey, renderRetry]);
 
   useEffect(() => () => abortRef.current?.abort(), []);
 
@@ -240,27 +283,28 @@ export function Editor({ id, view: page }: { id: string; view: "edit" | "downloa
 
   // ------------------------------------------------------------------ autosave + dashboard preview
   useEffect(() => {
-    if (!project || savedKeyRef.current === stateKey) return;
+    if (!project) return;
+    if (requestedKeyRef.current === stateKey) {
+      // Back to what the server already has (e.g. undo within the debounce): nothing to save.
+      pendingSaveRef.current = null;
+      return;
+    }
     const s = present;
-    const key = stateKey;
     pendingSaveRef.current = s;
     const timer = window.setTimeout(() => {
-      trackWrite(saveState(id, s))
-        .then(() => {
-          savedKeyRef.current = key;
-          if (pendingSaveRef.current === s) pendingSaveRef.current = null;
-        })
-        .catch((err) => setError(`Autosave failed: ${errMsg(err)}`));
+      if (pendingSaveRef.current === s) pendingSaveRef.current = null;
+      persist(s).catch((err) => setError(`Autosave failed: ${errMsg(err)}`));
     }, SAVE_DEBOUNCE_MS);
     return () => window.clearTimeout(timer);
-  }, [id, project, stateKey]);
+  }, [project, stateKey, persist]);
 
   useEffect(() => {
-    const flush = () => {
+    // Tab closing: queued uploads can't finish, so send what we have (keepalive).
+    const onUnload = () => {
       const s = pendingSaveRef.current;
       if (s) {
         pendingSaveRef.current = null;
-        trackWrite(saveState(id, s, true)).catch(() => {});
+        persist(s, true).catch(() => {});
       }
       const svg = pendingPreviewRef.current;
       if (svg) {
@@ -268,12 +312,26 @@ export function Editor({ id, view: page }: { id: string; view: "edit" | "downloa
         trackWrite(putPreview(id, svg)).catch(() => {});
       }
     };
-    window.addEventListener("beforeunload", flush);
+    window.addEventListener("beforeunload", onUnload);
     return () => {
-      window.removeEventListener("beforeunload", flush);
-      flush();
+      window.removeEventListener("beforeunload", onUnload);
+      // Leaving the editor: let queued raster uploads finish (their state changes land in
+      // liveStateRef even though this component is gone), then save the final state.
+      pendingSaveRef.current = null;
+      trackWrite(
+        chainRef.current.then(() => {
+          const s = liveStateRef.current;
+          // requestedKeyRef is null until the project loaded: never save defaults over it.
+          if (requestedKeyRef.current !== null && JSON.stringify(s) !== requestedKeyRef.current) return persist(s, true);
+        }),
+      ).catch(() => {});
+      const svg = pendingPreviewRef.current;
+      if (svg) {
+        pendingPreviewRef.current = null;
+        trackWrite(putPreview(id, svg)).catch(() => {});
+      }
     };
-  }, [id]);
+  }, [id, persist]);
 
   useEffect(() => {
     if (!project || !result || !fresh) return;
@@ -376,15 +434,16 @@ export function Editor({ id, view: page }: { id: string; view: "edit" | "downloa
       const colors = kind === "touchups" ? usedColors(snapshot) : [];
       if (kind === "touchups") setTouchupColors(colors);
       enqueue(async () => {
-        const hash = isEmpty(snapshot) ? null : await uploadBlob(id, await encodePng(snapshot));
-        if (hash) blobCache.current.set(hash, snapshot);
-        if (ref.current === slot) {
-          slot.hash = hash;
-        } else {
-          // The slot was replaced (e.g. undo) while uploading: the committed content wins.
-          ref.current = { img: cloneImage(snapshot), hash };
-          bump();
+        let hash: string | null = null;
+        if (!isEmpty(snapshot)) {
+          const png = await encodePng(snapshot);
+          hash = await uploadBlob(id, png);
+          blobCache.current.set(hash, png);
         }
+        // Slots are only replaced by queued tasks (which run after this one) or by the loader,
+        // which waits for the queue — so a replaced slot means this commit is obsolete.
+        if (ref.current !== slot) return;
+        slot.hash = hash;
         apply((s) =>
           kind === "touchups"
             ? { ...s, touchups: hash, layers: syncLayers(s.layers, s.background_color, s.background_color, colors) }
@@ -392,11 +451,14 @@ export function Editor({ id, view: page }: { id: string; view: "edit" | "downloa
         );
       });
     },
-    [id, enqueue, apply, bump],
+    [id, enqueue, apply],
   );
 
+  /** Strokes and fills wait while a queued rotate/clear is about to replace the slot they'd paint. */
+  const canPaint = () => rastersReady && swapPendingRef.current === 0;
+
   const onStrokeStart = (x: number, y: number) => {
-    if (!rastersReady) return;
+    if (!canPaint()) return;
     let kind: RasterKind;
     let rgba: RGBA;
     if (mode === "photo") {
@@ -434,7 +496,8 @@ export function Editor({ id, view: page }: { id: string; view: "edit" | "downloa
   const onFill = async (x: number, y: number) => {
     const res = result;
     const slot = touchRef.current;
-    if (mode !== "photo" || !res || !slot || !rastersReady) return;
+    // Fill regions come from the render's colours, so they must reflect the current settings.
+    if (mode !== "photo" || !res || !fresh || !slot || !canPaint()) return;
     if (res.width !== slot.img.width || res.height !== slot.img.height) return;
     try {
       let base = rasterPngRef.current?.src === res.raster_png ? rasterPngRef.current.img : null;
@@ -442,7 +505,7 @@ export function Editor({ id, view: page }: { id: string; view: "edit" | "downloa
         base = await decodePng(base64ToBlob(res.raster_png));
         rasterPngRef.current = { src: res.raster_png, img: base };
       }
-      if (touchRef.current !== slot || base.width !== slot.img.width || base.height !== slot.img.height) return;
+      if (touchRef.current !== slot || !canPaint() || base.width !== slot.img.width || base.height !== slot.img.height) return;
       if (!floodFill(slot.img, compositeOver(base, slot.img), x, y, touchupColor)) return;
       setOverlayLive(true);
       paintCanvas("touchups");
@@ -458,34 +521,47 @@ export function Editor({ id, view: page }: { id: string; view: "edit" | "downloa
   const undo = useCallback(() => canUndo && dispatch({ type: "undo" }), [canUndo]);
   const redo = useCallback(() => canRedo && dispatch({ type: "redo" }), [canRedo]);
 
+  /** Queue a task that replaces raster slots; painting is blocked until it has run. */
+  const enqueueSwap = (task: () => Promise<void>) => {
+    swapPendingRef.current += 1;
+    enqueue(() =>
+      task().finally(() => {
+        swapPendingRef.current -= 1;
+      }),
+    );
+  };
+
   const rotate = () => {
     if (!rastersReady || !dimsRef.current) return;
-    enqueue(async () => {
-      const out: Record<RasterKind, string | null> = { touchups: null, marks: null };
+    enqueueSwap(async () => {
+      const next: Partial<Record<RasterKind, RasterSlot>> = {};
+      const pngs: [string, Blob][] = [];
       for (const kind of ["touchups", "marks"] as RasterKind[]) {
-        const ref = slotRef(kind);
-        const slot = ref.current;
+        const slot = slotRef(kind).current;
         if (!slot) throw new Error("edits are still loading");
         const rotated = rotateCW(slot.img);
         let hash: string | null = null;
         if (!isEmpty(rotated)) {
-          hash = await uploadBlob(id, await encodePng(rotated));
-          blobCache.current.set(hash, cloneImage(rotated));
+          const png = await encodePng(rotated);
+          hash = await uploadBlob(id, png);
+          pngs.push([hash, png]);
         }
-        ref.current = { img: rotated, hash };
-        out[kind] = hash;
+        next[kind] = { img: rotated, hash };
       }
+      for (const [hash, png] of pngs) blobCache.current.set(hash, png);
+      touchRef.current = next.touchups!;
+      marksRef.current = next.marks!;
       bump();
-      apply((s) => ({ ...s, rotations: (s.rotations + 1) % 4, touchups: out.touchups, marks: out.marks }));
+      apply((s) => ({ ...s, rotations: (s.rotations + 1) % 4, touchups: next.touchups!.hash, marks: next.marks!.hash }));
     });
   };
 
   const clearRaster = (kind: RasterKind) => {
-    enqueue(async () => {
-      const slot = slotRef(kind).current;
+    enqueueSwap(async () => {
       const d = dimsRef.current;
-      if (!slot || !d) return;
-      slotRef(kind).current = { img: blankImage(slot.img.width, slot.img.height), hash: null };
+      if (!d) return;
+      // Uses the image size, not the slot's, so this also recovers a raster that failed to load.
+      slotRef(kind).current = { img: blankImage(d.w, d.h), hash: null };
       bump();
       if (kind === "touchups") {
         setTouchupColors([]);
