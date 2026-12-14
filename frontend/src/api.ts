@@ -72,12 +72,28 @@ export function filenameFromDisposition(header: string | null, fallback: string)
   return plain ? plain[1].trim() : fallback;
 }
 
+/** Cut-file formats: one file per sheet (zipped for all), or one combined SVG. */
+export type SheetFormat = "svg" | "combined_svg" | "dxf" | "png";
+
 export interface ExportOptions {
-  /** svg (default): one layer's SVG, or a zip of all enabled layers. pdf: print PDF. */
-  format?: "svg" | "pdf";
+  /**
+   * svg (default) / dxf / png: one layer's file, or a zip of every enabled sheet.
+   * combined_svg: one SVG with every enabled sheet as a group. pdf: print PDF.
+   */
+  format?: SheetFormat | "pdf";
   print_options?: PrintOptions;
-  /** svg with a layer index: that layer's touch-up sheet. */
+  /** With a layer index: that layer's touch-up sheet. */
   touchup?: boolean;
+  /** png only. */
+  dpi?: number;
+}
+
+function fallbackName(layer: number | null, o: ExportOptions): string {
+  const fmt = o.format ?? "svg";
+  if (fmt === "combined_svg") return "stencils-combined.svg";
+  if (fmt === "pdf") return layer === null ? "stencils.pdf" : `layer-${layer + 1}.pdf`;
+  if (layer === null) return fmt === "svg" ? "stencils.zip" : `stencils-${fmt}.zip`;
+  return `layer-${layer + 1}${o.touchup ? "-touchup" : ""}.${fmt}`;
 }
 
 /**
@@ -97,14 +113,7 @@ export async function exportAndDownload(
   });
   if (!res.ok) throw await errorFrom(res);
   const blob = await res.blob();
-  const fallback =
-    options.format === "pdf"
-      ? layer === null
-        ? "stencils.pdf"
-        : `layer-${layer + 1}.pdf`
-      : layer === null
-        ? "stencils.zip"
-        : `layer-${layer + 1}${options.touchup ? "-touchup" : ""}.svg`;
+  const fallback = fallbackName(layer, options);
   const filename = filenameFromDisposition(res.headers.get("Content-Disposition"), fallback);
   const url = URL.createObjectURL(blob);
   const a = document.createElement("a");

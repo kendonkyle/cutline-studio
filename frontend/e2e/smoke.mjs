@@ -268,6 +268,36 @@ const zipNames = new Set(fs.readFileSync(zipPath).toString("latin1").match(/laye
 const touchNames = [...zipNames].filter((n) => n.endsWith("-touchup.svg"));
 check(touchNames.length > 0, `zip includes touch-up sheets (${touchNames.join(", ")})`);
 
+// More formats: combined SVG, DXF per layer, PNG zip at a DPI
+try {
+  const save = async (click) => {
+    const d = page.waitForEvent("download", { timeout: 60000 });
+    await click();
+    const f = await d;
+    const p = path.join(outDir, f.suggestedFilename());
+    await f.saveAs(p);
+    return { name: f.suggestedFilename(), body: fs.readFileSync(p) };
+  };
+  const enabledNow = result.layers.filter((l) => l.enabled).length;
+  await page.getByLabel("Format").selectOption("combined_svg");
+  check((await page.getByRole("button", { name: "Download combined SVG", exact: true }).count()) === 1, "combined SVG button");
+  let f = await save(() => page.getByRole("button", { name: "Download combined SVG", exact: true }).click());
+  const groups = (f.body.toString().match(/inkscape:groupmode="layer"/g) ?? []).length;
+  check(f.name === "stencils-combined.svg" && groups >= enabledNow, `combined SVG has a group per sheet (${groups})`);
+  await page.getByLabel("Format").selectOption("dxf");
+  f = await save(() => page.getByRole("button", { name: "Download layer 2 as DXF", exact: true }).click());
+  check(/^layer-2-[0-9a-f]+(-inv)?\.dxf$/.test(f.name) && f.body.toString().startsWith("0\r\nSECTION"), `layer DXF (${f.name})`);
+  await page.getByLabel("Format").selectOption("png");
+  await page.getByLabel("PNG resolution").selectOption("150");
+  f = await save(() => page.getByRole("button", { name: "Download all PNG (zip)", exact: true }).click());
+  const pngs = (f.body.toString("latin1").match(/layer-\d+-[0-9a-f]+(?:-inv)?(?:-touchup)?-150dpi\.png/g) ?? []);
+  check(f.name === "stencils-png-150dpi.zip" && new Set(pngs).size >= enabledNow, `PNG zip at 150 dpi (${new Set(pngs).size} files)`);
+  await shot("10-export-formats");
+  await page.getByLabel("Format").selectOption("svg");
+} catch (e) {
+  check(false, `export formats: ${e.message.split("\n")[0]}`);
+}
+
 // Presets: apply settings, highlight while they match, keep size
 try {
   const preset = (name) => page.getByRole("button", { name, exact: true });
@@ -280,7 +310,7 @@ try {
   await page.waitForTimeout(300);
   check((await preset("Single sheet").getAttribute("aria-pressed")) === "true", "Single sheet is highlighted");
   check((await page.locator(".layers li .swatch input").nth(1).inputValue()) === "#111111", "Single sheet: dark layer is black");
-  await shot("10-preset-single");
+  await shot("11-preset-single");
   r = processResponse();
   await page.getByRole("slider", { name: "Speck size", exact: true }).fill("9");
   await r;

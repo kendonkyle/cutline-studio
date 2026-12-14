@@ -82,9 +82,9 @@ def build_layer_svg(
     )
 
 
-def build_zip(files: dict[str, str]) -> bytes:
+def build_zip(files: dict[str, str] | dict[str, bytes]) -> bytes:
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED) as z:
         for name, content in files.items():
-            z.writestr(name, content.encode("utf-8"))
+            z.writestr(name, content.encode("utf-8") if isinstance(content, str) else content)
     return buf.getvalue()

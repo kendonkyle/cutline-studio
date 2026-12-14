@@ -5,8 +5,8 @@ Three tools in one local app; switch between them with the links in the top bar.
 - **Stencil Creator** — turn a photo or artwork into a set of **multi-layer spray-paint
   stencils** you can cut on a Brother ScanNCut (or any cutter that imports SVG). It separates the
   image into tone/colour layers, cleans them up so they survive a blade in cardstock, adds bridges
-  that hold floating islands in place, previews the sprayed result live, and exports one SVG per
-  layer.
+  that hold floating islands in place, previews the sprayed result live, and exports SVG (one per
+  layer, or all in one), DXF, PNG or a print-and-cut-by-hand PDF.
 - **Cut File Maker** — turn a photo into a bold line-art **layered SVG cut file** (vinyl decals,
   HTV, layered cardstock): remove the background, touch up with colours, and download one SVG with a
   path per colour layer. See [Cut File Maker](#cut-file-maker) below.
@@ -72,8 +72,8 @@ For frontend development with hot reload: run `./run.sh` in one terminal and
   an extra sheet with holes only where they show (grown by 0.75 mm, and never outside the area
   that layer was meant to paint). Spray it right after its layer, in the same colour, before the
   next layer. The composite then shows the gaps filled; the layer view outlines the holes in
-  green, and the layer list offers a *Touch-up SVG* download. Touch-up sheets are added to the
-  zip (`layer-N-<colour>-touchup.svg`, after their layer) and to the print PDF, where a sheet
+  green, and the layer list offers a *Touch-up* download. Touch-up sheets are added to every
+  export (`layer-N-<colour>-touchup.svg`, after their layer) and to the print PDF, where a sheet
   split across pages only prints the pages that have holes. Turn them off in the Bridges group.
 - A warning appears if the sheet won't fit a ScanNCut mat (305×305 or 305×610 mm).
 - **Invert** (per layer, in the layer list) swaps cut and card inside the image area: the
@@ -83,10 +83,20 @@ For frontend development with hot reload: run `./run.sh` in one terminal and
 
 ## Export
 
-*Download all (zip)* or per-layer *SVG*. Each SVG is the full sheet at real size
-(`width="…mm"`): filled cut shapes, an outer frame, and identical **registration crosses** in the
-four corners of every layer — line the crosses up when stacking layers to spray. Import into
-CanvasWorkspace / ScanNCut; the size is preserved.
+Pick a **Format** under the layer list, then *Download all* or a layer's own button. Every format
+is the full sheet at real size with the same geometry as the preview: the cut shapes, an outer
+frame, and identical **registration crosses** in the four corners of every layer — line the
+crosses up when stacking layers to spray.
+
+| Format | What you get | For |
+|---|---|---|
+| SVG, one per sheet | `layer-N-<colour>.svg` per layer (zip for all), `width="…mm"` | ScanNCut / CanvasWorkspace, Cricut, Inkscape |
+| SVG, all in one | `stencils-combined.svg`: each sheet is a named group (an Inkscape layer) with its own copy of the frame, filled in the layer colour | Cricut Design Space, Silhouette Studio, CanvasWorkspace multi-layer import. The shared frame keeps the layers aligned: in Design Space, *Attach* each group before *Make it* so the cuts keep their place on the mat |
+| DXF | `layer-N-<colour>.dxf` per layer (zip for all): AutoCAD R12, millimetres, closed polylines (curves flattened to 0.02 mm) on layer `CUT`, the sheet outline on `FRAME`, the crosses on `MARKS` | Laser cutters, CNC, Silhouette Studio Basic (which has no SVG import) |
+| PNG | `layer-N-<colour>-<dpi>dpi.png` per layer (zip for all), black cut areas on white at 150, 300 or 600 dpi, with the DPI stored so it prints at true size | Apps that trace images; printing from an image viewer |
+
+Touch-up sheets come after their layer in every format. A sheet over 80 megapixels as PNG is
+refused: pick a lower DPI.
 
 ## Printing (cut by hand)
 

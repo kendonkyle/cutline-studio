@@ -26,7 +26,8 @@ import numpy as np
 
 from .bridges import BridgeResult, add_bridges
 from .cleanup import cleanup_mask
-from .export import build_layer_svg, registration_marks_d
+from .export import build_layer_svg, build_zip, registration_marks_d
+from .formats import Sheet, build_combined_svg, build_dxf, build_png
 from .params import MAT_SIZES_MM, Params, PrintOptions
 from .printpdf import PrintSheet, build_print_pdf
 from .separation import Separation, layer_masks, resize_max, separate
@@ -310,45 +311,80 @@ class Pipeline:
             layers=layers, warnings=warnings, timing_ms=timing,
         )
 
-    def _layer_svg(self, res: ProcessResult, layer: LayerResult) -> tuple[str, str]:
-        name = _layer_stem(layer) + ".svg"
-        svg = build_layer_svg(layer.paint_d, res.image_w_mm, res.image_h_mm, res.margin_mm,
-                              layer.index, layer.color)
-        return name, svg
+    def _sheets(self, res: ProcessResult, params: Params, index: int | None = None,
+                touchup: bool = False) -> list[Sheet]:
+        """Sheets to export: every enabled layer, each followed by its touch-up sheet when it
+        has one and `touchup_sheets` is on; or only layer `index` (regardless of enabled) or
+        its touch-up sheet. IndexError if out of range; NoTouchup if it has none."""
+        if index is not None:
+            if not 0 <= index < len(res.layers):
+                raise IndexError(index)
+            layer = res.layers[index]
+            if touchup:
+                if not layer.touchup_d:
+                    raise NoTouchup(index)
+                return [_sheet(layer, touchup=True)]
+            return [_sheet(layer)]
+        out: list[Sheet] = []
+        for l in res.layers:
+            if not l.enabled:
+                continue
+            out.append(_sheet(l))
+            if params.touchup_sheets and l.touchup_d:
+                out.append(_sheet(l, touchup=True))
+        return out
 
-    def _touchup_svg(self, res: ProcessResult, layer: LayerResult) -> tuple[str, str]:
-        name = _layer_stem(layer) + "-touchup.svg"
-        svg = build_layer_svg(layer.touchup_d, res.image_w_mm, res.image_h_mm, res.margin_mm,
-                              layer.index, layer.color, touchup=True)
-        return name, svg
+    @staticmethod
+    def _sheet_svg(res: ProcessResult, s: Sheet) -> str:
+        return build_layer_svg(s.paint_d, res.image_w_mm, res.image_h_mm, res.margin_mm,
+                               s.index, s.color, touchup=s.touchup)
 
     def export_svgs(self, params: Params) -> dict[str, str]:
         """One SVG per enabled layer, each followed by its touch-up sheet when it has one and
         `touchup_sheets` is on; identical to the preview (`process(params)`)."""
         res = self.process(params)
-        files: dict[str, str] = {}
-        for l in res.layers:
-            if not l.enabled:
-                continue
-            files.update([self._layer_svg(res, l)])
-            if params.touchup_sheets and l.touchup_d:
-                files.update([self._touchup_svg(res, l)])
-        return files
+        return {s.stem + ".svg": self._sheet_svg(res, s) for s in self._sheets(res, params)}
 
     def export_layer(self, params: Params, index: int,
                      touchup: bool = False) -> tuple[str, str]:
         """(filename, svg) for one layer, or its touch-up sheet (regardless of enabled).
         IndexError if out of range; NoTouchup if the layer has no touch-up sheet."""
         res = self.process(params)
-        if not 0 <= index < len(res.layers):
-            raise IndexError(index)
-        layer = res.layers[index]
-        if touchup:
-            if not layer.touchup_d:
-                raise NoTouchup(index)
-            return self._touchup_svg(res, layer)
-        return self._layer_svg(res, layer)
+        (s,) = self._sheets(res, params, index, touchup)
+        return s.stem + ".svg", self._sheet_svg(res, s)
 
+    def export_file(self, params: Params, fmt: str, index: int | None = None,
+                    touchup: bool = False, dpi: int = 300) -> tuple[str, bytes, str]:
+        """(filename, body, media type) for the formats beyond per-layer SVG:
+        combined_svg  one SVG with every sheet as a named group (`index` must be None)
+        dxf, png      one sheet's file with `index`, else a zip of every sheet
+        Same sheets and geometry as the SVGs. IndexError / NoTouchup as `_sheets`;
+        ValueError if nothing is enabled (combined_svg) or the PNG would be too large."""
+        res = self.process(params)
+        sheets = self._sheets(res, params, index, touchup)
+        W, H, M = res.sheet_w_mm, res.sheet_h_mm, res.margin_mm
+        if fmt == "combined_svg":
+            if index is not None:
+                raise ValueError("the combined SVG always holds every enabled layer")
+            if not sheets:
+                raise ValueError("no enabled layers")
+            svg = build_combined_svg(sheets, W, H, M, title=f"Stencil, {len(res.layers)} layers")
+            return "stencils-combined.svg", svg.encode("utf-8"), "image/svg+xml"
+        if fmt == "dxf":
+            files = {s.stem + ".dxf": build_dxf(s.paint_d, W, H, M).encode("ascii")
+                     for s in sheets}
+            media = "application/dxf"
+        elif fmt == "png":
+            files = {f"{s.stem}-{dpi}dpi.png": build_png(s.paint_d, W, H, M, dpi)
+                     for s in sheets}
+            media = "image/png"
+        else:
+            raise ValueError(f"unknown format {fmt!r}")
+        if index is not None:
+            ((name, body),) = files.items()
+            return name, body, media
+        suffix = f"png-{dpi}dpi" if fmt == "png" else fmt
+        return f"stencils-{suffix}.zip", build_zip(files), "application/zip"
 
     def export_pdf(self, params: Params, opts: PrintOptions,
                    index: int | None = None) -> tuple[str, bytes]:
@@ -382,6 +418,16 @@ class Pipeline:
         pdf = build_print_pdf(sheets, res.sheet_w_mm, res.sheet_h_mm, marks, opts, composite,
                               params.substrate_color, title=f"Stencil, {n} layers")
         return name, pdf
+
+
+def _sheet(layer: LayerResult, touchup: bool = False) -> Sheet:
+    if touchup:
+        return Sheet(stem=_layer_stem(layer) + "-touchup",
+                     label=f"Layer {layer.index + 1} touch-up {layer.color}", index=layer.index,
+                     color=layer.color, paint_d=layer.touchup_d, touchup=True)
+    inv = " (inverted)" if layer.inverted else ""
+    return Sheet(stem=_layer_stem(layer), label=f"Layer {layer.index + 1}{inv} {layer.color}",
+                 index=layer.index, color=layer.color, paint_d=layer.paint_d)
 
 
 def _layer_stem(layer: LayerResult) -> str:

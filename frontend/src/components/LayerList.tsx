@@ -1,4 +1,16 @@
+import type { SheetFormat } from "../api";
 import type { LayerResult } from "../types";
+
+export const FORMATS: { id: SheetFormat; label: string; hint: string }[] = [
+  { id: "svg", label: "SVG, one per sheet", hint: "One SVG per sheet, in a zip. For ScanNCut, Cricut, Inkscape." },
+  { id: "combined_svg", label: "SVG, all in one", hint: "One SVG, each sheet a named group with the same frame so they stay aligned. For Cricut Design Space, Silhouette Studio, CanvasWorkspace." },
+  { id: "dxf", label: "DXF (laser, CNC)", hint: "R12 DXF in mm: cuts on layer CUT, outline on FRAME, marks on MARKS. Also for Silhouette Studio Basic." },
+  { id: "png", label: "PNG", hint: "Black cut areas on white at the chosen DPI; prints at true size. For apps that trace images." },
+];
+export const DPIS = [150, 300, 600];
+
+/** Short label for the per-sheet buttons. */
+const short = (f: SheetFormat) => (f === "combined_svg" ? "SVG" : f.toUpperCase());
 
 interface LayerListProps {
   layers: LayerResult[];
@@ -16,12 +28,19 @@ interface LayerListProps {
   onDownload: (i: number) => void;
   onDownloadTouchup: (i: number) => void;
   onDownloadAll: () => void;
+  format: SheetFormat;
+  onFormat: (f: SheetFormat) => void;
+  dpi: number;
+  onDpi: (dpi: number) => void;
 }
 
 export function LayerList({
   layers, colors, enabled, selected, exporting, canExport, touchup,
   onSelect, onColor, onToggle, onInvert, onDownload, onDownloadTouchup, onDownloadAll,
+  format, onFormat, dpi, onDpi,
 }: LayerListProps) {
+  const fmt = short(format);
+  const hint = FORMATS.find((f) => f.id === format)?.hint;
   return (
     <section className="panel layers">
       <header className="panel-head">
@@ -85,9 +104,9 @@ export function LayerList({
                       disabled={!canExport || exporting !== null}
                       onClick={() => onDownloadTouchup(i)}
                       aria-label={`Download layer ${i + 1} touch-up sheet`}
-                      title="Download this layer's touch-up sheet as SVG"
+                      title={`Download this layer's touch-up sheet as ${fmt}`}
                     >
-                      {exporting === `touchup-${i}` ? "…" : "Touch-up SVG"}
+                      {exporting === `touchup-${i}` ? "…" : `Touch-up ${fmt}`}
                     </button>
                   )}
                 </div>
@@ -105,9 +124,10 @@ export function LayerList({
                     className="small"
                     disabled={!canExport || exporting !== null}
                     onClick={() => onDownload(i)}
-                    title="Download this layer as SVG"
+                    aria-label={`Download layer ${i + 1} as ${fmt}`}
+                    title={`Download this layer as ${fmt}`}
                   >
-                    {exporting === `layer-${i}` ? "…" : "SVG"}
+                    {exporting === `layer-${i}` ? "…" : fmt}
                   </button>
                 </div>
               </li>
@@ -115,9 +135,35 @@ export function LayerList({
           })}
         </ul>
       )}
-      <div className="panel-foot">
+      <div className="panel-foot export-foot">
+        <div className="export-row">
+          <label htmlFor="export-format">Format</label>
+          <select id="export-format" value={format} onChange={(e) => onFormat(e.target.value as SheetFormat)}>
+            {FORMATS.map((f) => (
+              <option key={f.id} value={f.id}>
+                {f.label}
+              </option>
+            ))}
+          </select>
+          {format === "png" && (
+            <select id="export-dpi" aria-label="PNG resolution" value={dpi} onChange={(e) => onDpi(Number(e.target.value))}>
+              {DPIS.map((d) => (
+                <option key={d} value={d}>
+                  {d} dpi
+                </option>
+              ))}
+            </select>
+          )}
+        </div>
+        <p className="hint export-hint">{hint}</p>
         <button className="primary" disabled={!canExport || exporting !== null} onClick={onDownloadAll}>
-          {exporting === "all" ? "Preparing zip…" : "Download all (zip)"}
+          {exporting === "all"
+            ? "Preparing…"
+            : format === "combined_svg"
+              ? "Download combined SVG"
+              : format === "svg"
+                ? "Download all (zip)"
+                : `Download all ${fmt} (zip)`}
         </button>
       </div>
     </section>

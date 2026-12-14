@@ -220,3 +220,8 @@ select:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
   .main { grid-template-columns: 260px minmax(0, 1fr); grid-template-rows: minmax(400px, 1fr) auto; overflow-y: auto; }
   .rightcol { grid-column: 1 / -1; border-left: none; border-top: 1px solid var(--border); }
 }
+.export-foot { display: flex; flex-direction: column; gap: 8px; }
+.export-row { display: flex; align-items: center; gap: 6px; font-size: 13px; }
+.export-row label { color: var(--muted); }
+.export-row #export-format { flex: 1; min-width: 0; }
+.export-hint { margin: 0; }

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ApiError, exportAndDownload, processImage, uploadImage } from "../api";
+import { ApiError, exportAndDownload, processImage, uploadImage, type SheetFormat } from "../api";
 import { Controls } from "../components/Controls";
-import { LayerList } from "../components/LayerList";
+import { DPIS, FORMATS, LayerList } from "../components/LayerList";
 import { Preview, type Tab } from "../components/Preview";
 import { PrintPanel } from "../components/PrintPanel";
 import { Warnings } from "../components/Warnings";
@@ -18,6 +18,19 @@ import {
 
 const DEBOUNCE_MS = 250;
 const PRINT_KEY = "stencil.print";
+const EXPORT_KEY = "stencil.export";
+
+/** Cut-file format and PNG DPI: a preference, like the print settings. */
+function loadExport(): { format: SheetFormat; dpi: number } {
+  try {
+    const raw = JSON.parse(localStorage.getItem(EXPORT_KEY) ?? "null");
+    if (raw && FORMATS.some((f) => f.id === raw.format) && DPIS.includes(raw.dpi))
+      return { format: raw.format, dpi: raw.dpi };
+  } catch {
+    /* ignore */
+  }
+  return { format: "svg", dpi: 300 };
+}
 
 /** Print settings are a preference: kept across sessions, validated on load. */
 function loadPrint(): { options: PrintOptions; showPages: boolean } {
@@ -63,6 +76,16 @@ export default function StencilApp() {
   const [exporting, setExporting] = useState<string | null>(null);
   const [printOptions, setPrintOptions] = useState<PrintOptions>(() => loadPrint().options);
   const [showPages, setShowPages] = useState(() => loadPrint().showPages);
+  const [sheetFormat, setSheetFormat] = useState<SheetFormat>(() => loadExport().format);
+  const [dpi, setDpi] = useState(() => loadExport().dpi);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(EXPORT_KEY, JSON.stringify({ format: sheetFormat, dpi }));
+    } catch {
+      /* ignore */
+    }
+  }, [sheetFormat, dpi]);
 
   useEffect(() => {
     try {
@@ -210,22 +233,27 @@ export default function StencilApp() {
     }
   }, [abortInFlight]);
 
+  /** Cut files in the chosen format (`print` = the print PDF instead). */
   const doExport = useCallback(
-    async (layer: number | null, format: "svg" | "pdf" = "svg", touchup = false) => {
+    async (layer: number | null, print = false, touchup = false) => {
       if (!image) return;
-      setExporting(
-        format === "pdf" ? "pdf" : layer === null ? "all" : touchup ? `touchup-${layer}` : `layer-${layer}`,
-      );
+      setExporting(print ? "pdf" : layer === null ? "all" : touchup ? `touchup-${layer}` : `layer-${layer}`);
+      // the combined SVG holds every sheet; one sheet on its own is a plain SVG
+      const format = print ? "pdf" : layer !== null && sheetFormat === "combined_svg" ? "svg" : sheetFormat;
       try {
-        await exportAndDownload(image.image_id, requestParams(params), layer,
-          format === "pdf" ? { format, print_options: printOptions } : touchup ? { touchup } : {});
+        await exportAndDownload(image.image_id, requestParams(params), layer, {
+          format,
+          ...(print ? { print_options: printOptions } : {}),
+          ...(touchup ? { touchup } : {}),
+          ...(format === "png" ? { dpi } : {}),
+        });
       } catch (err) {
         setError(`Export failed: ${err instanceof Error ? err.message : String(err)}`);
       } finally {
         setExporting(null);
       }
     },
-    [image, params, requestParams, printOptions],
+    [image, params, requestParams, printOptions, sheetFormat, dpi],
   );
 
   const pageLayout = useMemo(
@@ -312,8 +340,12 @@ export default function StencilApp() {
               }))
             }
             onDownload={(i) => doExport(i)}
-            onDownloadTouchup={(i) => doExport(i, "svg", true)}
+            onDownloadTouchup={(i) => doExport(i, false, true)}
             onDownloadAll={() => doExport(null)}
+            format={sheetFormat}
+            onFormat={setSheetFormat}
+            dpi={dpi}
+            onDpi={setDpi}
           />
           <PrintPanel
             options={printOptions}
@@ -325,7 +357,7 @@ export default function StencilApp() {
             onShowPages={setShowPages}
             canExport={!!image && !!result && enabled.some(Boolean)}
             exporting={exporting === "pdf"}
-            onDownload={() => doExport(null, "pdf")}
+            onDownload={() => doExport(null, true)}
           />
           <Warnings warnings={result?.warnings ?? []} />
         </div>

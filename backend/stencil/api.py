@@ -28,6 +28,7 @@ from .separation import TOO_LARGE, load_image, resize_max
 MAX_IMAGES = 10
 MAX_UPLOAD_BYTES = 50 * 1024 * 1024
 ORIGINAL_PREVIEW_PX = 1500
+NO_TOUCHUP = "this layer has no touch-up sheet (none of its bridges show)"
 FRONTEND_DIST = Path(__file__).resolve().parents[2] / "frontend" / "dist"
 
 app = FastAPI(title="Stencil Creator")
@@ -64,11 +65,14 @@ class ProcessRequest(BaseModel):
 
 class ExportRequest(ProcessRequest):
     layer: int | None = None
-    # svg: one layer's SVG, or a zip of all enabled layers; pdf: print PDF (one layer or all)
-    format: Literal["svg", "pdf"] = "svg"
+    # svg / dxf / png: one sheet's file with a layer index, else a zip of every enabled sheet;
+    # combined_svg: one SVG with every enabled sheet as a group; pdf: print PDF (one or all)
+    format: Literal["svg", "combined_svg", "dxf", "png", "pdf"] = "svg"
     print_options: PrintOptions = Field(default_factory=PrintOptions)
-    # svg with a layer index: that layer's touch-up sheet instead (404 if it has none)
+    # with a layer index (svg / dxf / png): that layer's touch-up sheet (404 if it has none)
     touchup: bool = False
+    # png only
+    dpi: int = Field(300, ge=72, le=1200)
 
 
 def _get(image_id: str) -> _Slot:
@@ -135,6 +139,18 @@ def export(req: ExportRequest):
             raise HTTPException(400, "no layer is enabled")
         return Response(pdf, media_type="application/pdf",
                         headers={"Content-Disposition": f'attachment; filename="{name}"'})
+    if req.format in ("combined_svg", "dxf", "png"):
+        try:
+            name, body, media = pipe.export_file(req.params, req.format, req.layer,
+                                                 touchup=req.touchup, dpi=req.dpi)
+        except IndexError:
+            raise HTTPException(404, "no such layer")
+        except NoTouchup:
+            raise HTTPException(404, NO_TOUCHUP)
+        except ValueError as e:
+            raise HTTPException(400, "no layer is enabled" if str(e) == "no enabled layers" else str(e))
+        return Response(body, media_type=media,
+                        headers={"Content-Disposition": f'attachment; filename="{name}"'})
     if req.layer is None:
         body = build_zip(pipe.export_svgs(req.params))
         return Response(body, media_type="application/zip",
@@ -144,7 +160,7 @@ def export(req: ExportRequest):
     except IndexError:
         raise HTTPException(404, "no such layer")
     except NoTouchup:
-        raise HTTPException(404, "this layer has no touch-up sheet (none of its bridges show)")
+        raise HTTPException(404, NO_TOUCHUP)
     return Response(svg, media_type="image/svg+xml",
                     headers={"Content-Disposition": f'attachment; filename="{name}"'})
 
