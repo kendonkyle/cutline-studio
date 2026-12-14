@@ -135,14 +135,15 @@ def test_process_uniform_image():
 
 
 def test_export_svgs(pipe):
-    files = pipe.export_svgs(Params(preview_max_px=400))
+    files = pipe.export_svgs(Params(preview_max_px=400, touchup_sheets=False))
     assert len(files) == 4
     res = pipe.process(Params(preview_max_px=400))
     for i, l in enumerate(res.layers):
         name = f"layer-{i + 1}-{l.color[1:]}.svg"
         assert name in files and files[name].startswith("<?xml")
         assert 'width="280mm"' in files[name]
-    files = pipe.export_svgs(Params(preview_max_px=400, layers_enabled=[False, True, True, True]))
+    files = pipe.export_svgs(Params(preview_max_px=400, layers_enabled=[False, True, True, True],
+                                    touchup_sheets=False))
     assert len(files) == 3 and not any(n.startswith("layer-1-") for n in files)
 
 
@@ -163,16 +164,23 @@ def test_export_equals_preview(mode):
     before = dict(p.stage_calls)
     files = p.export_svgs(params)
     assert p.stage_calls == before  # export reuses the preview computation
-    by_layer = {}
+    by_layer, touchups = {}, {}
     for name, svg in files.items():
-        by_layer[int(name.split("-")[1]) - 1] = _svg_cut_and_color(svg)
+        target = touchups if name.endswith("-touchup.svg") else by_layer
+        target[int(name.split("-")[1]) - 1] = _svg_cut_and_color(svg)
     assert sorted(by_layer) == [0, 1, 2, 3]
+    assert sorted(touchups) == [l.index for l in res.layers if l.touchup_d]
     for l in res.layers:
         d, color = by_layer[l.index]
         assert d == l.paint_d
         assert color == l.color
         name, svg = p.export_layer(params, l.index)
         assert _svg_cut_and_color(svg) == (l.paint_d, l.color)
+        if l.touchup_d:
+            assert touchups[l.index] == (l.touchup_d, l.color)
+            name, svg = p.export_layer(params, l.index, touchup=True)
+            assert name.endswith("-touchup.svg") and 'data-touchup="true"' in svg
+            assert _svg_cut_and_color(svg) == (l.touchup_d, l.color)
 
 
 def test_params_has_no_export_max_px():

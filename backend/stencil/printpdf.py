@@ -85,6 +85,8 @@ class PrintSheet:
     color: str  # hex, shown as a swatch and in the header
     paint_d: str  # cut shapes, sheet mm (absolute M/L/C/Z)
     note: str = ""  # extra header text, e.g. when to spray it
+    # only print the pages that hold some of its shapes (touch-up sheets: a few small holes)
+    partial: bool = False
 
 
 def row_label(r: int) -> str:
@@ -195,10 +197,10 @@ _ARGS = {"M": 2, "L": 2, "C": 6}
 _OPS = {"M": "m", "L": "l", "C": "c"}
 
 
-def path_ops(d: str) -> str:
-    """SVG path data (M/L/C/Z, absolute or relative) -> PDF path construction operators."""
+def _walk(d: str):
+    """Yield ("M"|"L"|"C", absolute coords) and ("Z", []) for SVG path data (M/L/C/Z,
+    absolute or relative, implicit repeats)."""
     toks = _TOK.findall(d)
-    out: list[str] = []
     cmd: str | None = None
     cx = cy = sx = sy = 0.0
     i, n = 0, len(toks)
@@ -208,7 +210,7 @@ def path_ops(d: str) -> str:
             cmd = t
             i += 1
             if cmd in "Zz":
-                out.append("h")
+                yield "Z", []
                 cx, cy = sx, sy
                 continue
             if cmd.upper() not in _ARGS:
@@ -225,12 +227,41 @@ def path_ops(d: str) -> str:
             for j in range(0, k, 2):
                 vals[j] += cx
                 vals[j + 1] += cy
-        out.append(" ".join(_n(v) for v in vals) + " " + _OPS[up])
+        yield up, vals
         cx, cy = vals[-2], vals[-1]
         if up == "M":
             sx, sy = cx, cy
             cmd = "l" if cmd.islower() else "L"  # implicit pairs after a moveto are linetos
-    return "\n".join(out)
+
+
+def path_ops(d: str) -> str:
+    """SVG path data (M/L/C/Z, absolute or relative) -> PDF path construction operators."""
+    return "\n".join("h" if op == "Z" else " ".join(_n(v) for v in vals) + " " + _OPS[op]
+                     for op, vals in _walk(d))
+
+
+def subpath_boxes(d: str) -> list[tuple[float, float, float, float]]:
+    """(x0, y0, x1, y1) of every subpath, control points included (never too small)."""
+    boxes: list[list[float]] = []
+    for op, vals in _walk(d):
+        if op == "M":
+            boxes.append([vals[0], vals[1], vals[0], vals[1]])
+        for j in range(0, len(vals), 2):
+            b = boxes[-1]
+            b[0], b[1] = min(b[0], vals[j]), min(b[1], vals[j + 1])
+            b[2], b[3] = max(b[2], vals[j]), max(b[3], vals[j + 1])
+    return [(b[0], b[1], b[2], b[3]) for b in boxes]
+
+
+def sheet_tiles(lay: Layout, sheet: PrintSheet) -> list[Tile]:
+    """The pages a sheet is printed on: all of them, or for a partial sheet only those whose
+    printable area meets one of its shapes."""
+    if not sheet.partial or lay.pages == 1:
+        return list(lay.tiles)
+    boxes = subpath_boxes(sheet.paint_d)
+    return [t for t in lay.tiles
+            if any(x0 < t.x + lay.area_w and x1 > t.x and y0 < t.y + lay.area_h and y1 > t.y
+                   for x0, y0, x1, y1 in boxes)]
 
 
 def _cross(cx: float, cy: float, size: float) -> str:
@@ -329,17 +360,18 @@ def build_print_pdf(
             f"<< /Type /Page /Parent {pages_obj} 0 R /MediaBox [0 0 {_n(page_w_pt)} "
             f"{_n(page_h_pt)}] /Resources {resources} 0 R /Contents {c} 0 R >>"))
 
+    tiles = [sheet_tiles(lay, s) for s in sheets]
     first_pages = []
     p = 2
-    for _ in sheets:
+    for ts in tiles:
         first_pages.append(p)
-        p += lay.pages
+        p += len(ts)
     total_pages = p - 1
-    add_page(_cover(lay, sheets, first_pages, total_pages, sheet_w, sheet_h, opts, map_forms,
-                    substrate, title))
-    for s, fname in zip(sheets, sheet_forms):
-        for i, t in enumerate(lay.tiles):
-            add_page(_sheet_page(lay, t, i, s, fname, marks, sheet_w, sheet_h, opts))
+    add_page(_cover(lay, sheets, tiles, first_pages, total_pages, sheet_w, sheet_h, opts,
+                    map_forms, substrate, title))
+    for s, fname, ts in zip(sheets, sheet_forms, tiles):
+        for i, t in enumerate(ts):
+            add_page(_sheet_page(lay, t, i, len(ts), s, fname, marks, sheet_w, sheet_h, opts))
 
     xo = " ".join(f"/{name} {num} 0 R" for name, num in xobjects.items())
     w.put(resources, f"<< /Font << /F1 {f1} 0 R /F2 {f2} 0 R >> /XObject << {xo} >> >>")
@@ -377,14 +409,14 @@ def _guides(lay: Layout, t: Tile) -> list[str]:
     return out
 
 
-def _sheet_page(lay: Layout, t: Tile, i: int, s: PrintSheet, fname: str | None, marks: str,
-                sheet_w: float, sheet_h: float, opts: PrintOptions) -> list[str]:
+def _sheet_page(lay: Layout, t: Tile, i: int, count: int, s: PrintSheet, fname: str | None,
+                marks: str, sheet_w: float, sheet_h: float, opts: PrintOptions) -> list[str]:
     m = float(opts.page_margin_mm)
     parts = [s.title, s.color]
     if s.note:
         parts.append(s.note)
     if lay.pages > 1:
-        parts.append(f"page {t.label} ({i + 1} of {lay.pages})")
+        parts.append(f"page {t.label} ({i + 1} of {count})")
     header = " · ".join(parts)
     r, g, b = _rgb(s.color)
     sw = 4.0
@@ -408,8 +440,8 @@ def _sheet_page(lay: Layout, t: Tile, i: int, s: PrintSheet, fname: str | None, 
     return out
 
 
-def _cover(lay: Layout, sheets: list[PrintSheet], first_pages: list[int], total_pages: int,
-           sheet_w: float, sheet_h: float, opts: PrintOptions,
+def _cover(lay: Layout, sheets: list[PrintSheet], tiles: list[list[Tile]], first_pages: list[int],
+           total_pages: int, sheet_w: float, sheet_h: float, opts: PrintOptions,
            map_forms: list[tuple[str, str | None]], substrate: str, title: str) -> list[str]:
     m = float(opts.page_margin_mm)
     width = lay.paper_w - 2 * m
@@ -432,6 +464,11 @@ def _cover(lay: Layout, sheets: list[PrintSheet], first_pages: list[int], total_
          if opts.ink_saver else "Cut out the black areas of each sheet.")
         + " The crosses in the sheet corners line up the layers.",
     ]
+    if any(s.partial for s in sheets):
+        paras.append("Touch-up sheets: spray each one right after its layer, in the same colour, "
+                     "to fill the gaps its bridges left."
+                     + (" Only the pages with holes are printed: line each one up over the gaps "
+                        "you can see through its holes." if lay.pages > 1 else ""))
     if lay.pages > 1:
         paras.append("Assembling: trim each page along the dashed line at its left and top edges, "
                      "lay it over its neighbour so the half crosses and the drawing line up, and "
@@ -457,10 +494,12 @@ def _cover(lay: Layout, sheets: list[PrintSheet], first_pages: list[int], total_
     ly = y + 3
     out.append(_text(lx, ly, "Sheets, in spraying order", 3.4, bold=True))
     ly += 6
-    for s, first in zip(sheets, first_pages):
+    for s, ts, first in zip(sheets, tiles, first_pages):
         r, g, b = _rgb(s.color)
         out.append(f"{_n(r)} {_n(g)} {_n(b)} rg 0 G 0.15 w {_n(lx)} {_n(ly - 3.6)} 4.5 4.5 re B")
-        pages = f"page {first}" if lay.pages == 1 else f"pages {first}–{first + lay.pages - 1}"
+        pages = f"page {first}" if len(ts) == 1 else f"pages {first}–{first + len(ts) - 1}"
+        if s.partial and lay.pages > 1:
+            pages += f" ({', '.join(t.label for t in ts)})"
         line = f"{s.title} · {s.color} · {pages}"
         if s.note:
             line += f" · {s.note}"

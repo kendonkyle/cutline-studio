@@ -18,6 +18,8 @@ export interface Params {
   layer_colors: string[] | null;
   layers_enabled: boolean[] | null;
   layers_inverted: boolean[] | null;
+  /** Export a touch-up sheet for each layer whose bridges show (export and warnings only). */
+  touchup_sheets: boolean;
   /** Processing resolution (long side, px) — used for both preview and export. */
   preview_max_px: number;
 }
@@ -41,6 +43,7 @@ export const DEFAULT_PARAMS: Params = {
   layer_colors: null,
   layers_enabled: null,
   layers_inverted: null,
+  touchup_sheets: true,
   preview_max_px: 1500,
 };
 
@@ -57,6 +60,9 @@ export interface LayerResult {
   islands_bridged: number;
   visible_bridge_mm2: number;
   cut_area_mm2: number;
+  /** Touch-up sheet holes: the visible bridges, grown a little ("" when no bridge shows). */
+  touchup_d: string;
+  touchup_mm2: number;
 }
 
 /** Mirrors pipeline.ProcessResult. */

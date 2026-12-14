@@ -53,10 +53,18 @@ For frontend development with hot reload: run `./run.sh` in one terminal and
 | Bridge width | Width of the card bridges holding islands | 2.0 mm |
 | Bridges per island | 1–3 | 1 |
 | Bridge hiding | How far a bridge may detour to stay under a later layer (1 = shortest) | 6 |
+| Touch-up sheets | Extra sheet per layer whose bridges show, to fill the gaps (see below) | on |
 
 - **Bridges** shown blue in the layer view are hidden by a later layer; **red** ones will show in
   the final piece (the darkest layer has nothing covering it, so its bridges always show). The
   layer list and warnings panel report visible bridge area per layer.
+- **Touch-up sheets** fill in the bridges that show. For each layer with visible bridges there is
+  an extra sheet with holes only where they show (grown by 0.75 mm, and never outside the area
+  that layer was meant to paint). Spray it right after its layer, in the same colour, before the
+  next layer. The composite then shows the gaps filled; the layer view outlines the holes in
+  green, and the layer list offers a *Touch-up SVG* download. Touch-up sheets are added to the
+  zip (`layer-N-<colour>-touchup.svg`, after their layer) and to the print PDF, where a sheet
+  split across pages only prints the pages that have holes. Turn them off in the Bridges group.
 - A warning appears if the sheet won't fit a ScanNCut mat (305×305 or 305×610 mm).
 - **Invert** (per layer, in the layer list) swaps cut and card inside the image area: the
   shapes stay as card and everything around them is cut away, so you spray *around* them.

@@ -205,6 +205,10 @@ export function Controls({ params, image, result, onChange, onReset, onOpenFile 
           <Slider label="Bridge hiding" value={p.bridge_hide_bias} min={1} max={50} step={1} decimals={0}
             hint="How much longer a bridge may detour to stay under a later (darker) layer. 1 = shortest bridges."
             onChange={(v) => onChange({ bridge_hide_bias: v })} />
+          <label className="check-row" title="For each layer whose bridges show, an extra sheet with holes only where they show. Spray it right after its layer, in the same colour, to fill the gaps.">
+            <input type="checkbox" checked={p.touchup_sheets} onChange={(e) => onChange({ touchup_sheets: e.target.checked })} />
+            Touch-up sheets for visible bridges
+          </label>
         </Group>
 
         <Group title="Colours">

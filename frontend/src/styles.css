@@ -179,6 +179,8 @@ button.small.toggle.on { background: var(--accent); border-color: var(--accent);
 .badge.bad { background: var(--danger-bg); color: var(--danger); font-weight: 600; }
 .badge.ok { background: var(--ok-bg); color: var(--ok); }
 .badge.inv { background: var(--accent); color: #fff; }
+.badge.fix { background: var(--ok-bg); color: var(--ok); font-weight: 600; }
+button.badge-button { font-size: 11px; padding: 0 6px; border-radius: 10px; line-height: 16px; }
 
 .print-body { display: flex; flex-direction: column; gap: 10px; padding: 10px 12px; }
 .print-summary { line-height: 1.4; }

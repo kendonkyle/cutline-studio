@@ -26,6 +26,9 @@ class Params(BaseModel):
     layers_enabled: list[bool] | None = None
     # per layer: swap cut and card inside the image area (spray around the shapes)
     layers_inverted: list[bool] | None = None
+    # export a touch-up sheet per layer whose bridges show: holes only where they show, sprayed
+    # right after that layer to fill the gaps (export and warnings only; no reprocessing)
+    touchup_sheets: bool = True
     preview_max_px: int = Field(1500, ge=200, le=4000)
 
 

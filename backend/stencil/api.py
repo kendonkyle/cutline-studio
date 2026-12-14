@@ -22,7 +22,7 @@ from pbn.api import router as pbn_router
 
 from .export import build_zip
 from .params import Params, PrintOptions
-from .pipeline import Pipeline, Superseded
+from .pipeline import NoTouchup, Pipeline, Superseded
 from .separation import TOO_LARGE, load_image, resize_max
 
 MAX_IMAGES = 10
@@ -67,6 +67,8 @@ class ExportRequest(ProcessRequest):
     # svg: one layer's SVG, or a zip of all enabled layers; pdf: print PDF (one layer or all)
     format: Literal["svg", "pdf"] = "svg"
     print_options: PrintOptions = Field(default_factory=PrintOptions)
+    # svg with a layer index: that layer's touch-up sheet instead (404 if it has none)
+    touchup: bool = False
 
 
 def _get(image_id: str) -> _Slot:
@@ -138,9 +140,11 @@ def export(req: ExportRequest):
         return Response(body, media_type="application/zip",
                         headers={"Content-Disposition": 'attachment; filename="stencils.zip"'})
     try:
-        name, svg = pipe.export_layer(req.params, req.layer)
+        name, svg = pipe.export_layer(req.params, req.layer, touchup=req.touchup)
     except IndexError:
         raise HTTPException(404, "no such layer")
+    except NoTouchup:
+        raise HTTPException(404, "this layer has no touch-up sheet (none of its bridges show)")
     return Response(svg, media_type="image/svg+xml",
                     headers={"Content-Disposition": f'attachment; filename="{name}"'})
 

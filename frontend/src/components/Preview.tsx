@@ -10,6 +10,7 @@ const CARD = "#d9c7a7";
 const CUT = "#222222";
 const BRIDGE = "rgba(40, 110, 255, 0.75)";
 const VISIBLE_BRIDGE = "#e5262b";
+const TOUCHUP = "#12a150";
 
 interface PreviewProps {
   tab: Tab;
@@ -25,6 +26,8 @@ interface PreviewProps {
   onOpenFile: (f: File) => void;
   /** Print page grid to draw over the sheet, or null. */
   pages: PageLayout | null;
+  /** Touch-up sheets on: the composite shows their fills, layer views outline their holes. */
+  touchup: boolean;
 }
 
 interface View {
@@ -35,7 +38,7 @@ interface View {
 const IDENTITY: View = { scale: 1, tx: 0, ty: 0 };
 
 export function Preview(props: PreviewProps) {
-  const { tab, onTab, image, result, colors, enabled, substrate, busy, lastMs, uploading, onOpenFile, pages } = props;
+  const { tab, onTab, image, result, colors, enabled, substrate, busy, lastMs, uploading, onOpenFile, pages, touchup } = props;
   const [view, setView] = useState<View>(IDENTITY);
   const [dragOver, setDragOver] = useState(false);
   const viewportRef = useRef<HTMLDivElement>(null);
@@ -124,8 +127,12 @@ export function Preview(props: PreviewProps) {
           <g>
             <rect x={0} y={0} width={W} height={H} fill={substrate} />
             {result.layers.map((l, i) =>
-              enabled[i] && l.paint_d ? (
-                <path key={i} d={l.paint_d} fill={colors[i]} fillRule="evenodd" />
+              enabled[i] ? (
+                <g key={i}>
+                  {l.paint_d && <path d={l.paint_d} fill={colors[i]} fillRule="evenodd" />}
+                  {/* the touch-up is sprayed before the next layer, filling this layer's bridge gaps */}
+                  {touchup && l.touchup_d && <path d={l.touchup_d} fill={colors[i]} fillRule="evenodd" data-touchup={i} />}
+                </g>
               ) : null,
             )}
             <rect x={0} y={0} width={W} height={H} fill="none" className="sheet-outline" vectorEffect="non-scaling-stroke" />
@@ -142,6 +149,10 @@ export function Preview(props: PreviewProps) {
             )}
             {result.layers[layerTab].visible_bridges_d && (
               <path d={result.layers[layerTab].visible_bridges_d} fill={VISIBLE_BRIDGE} fillRule="evenodd" />
+            )}
+            {touchup && result.layers[layerTab].touchup_d && (
+              <path d={result.layers[layerTab].touchup_d} fill="none" stroke={TOUCHUP} strokeWidth={1.5}
+                strokeDasharray="4 2" vectorEffect="non-scaling-stroke" className="touchup-outline" />
             )}
             <path d={marksD} fill={CUT} />
             <rect x={0} y={0} width={W} height={H} fill="none" stroke="#000" strokeWidth={1.5} vectorEffect="non-scaling-stroke" />
@@ -202,6 +213,11 @@ export function Preview(props: PreviewProps) {
               <span className="legend">
                 <i style={{ background: CARD }} /> card <i style={{ background: CUT }} /> cut
                 <i style={{ background: BRIDGE }} /> bridge <i style={{ background: VISIBLE_BRIDGE }} /> visible bridge
+                {touchup && result?.layers[layerTab]?.touchup_d && (
+                  <>
+                    <i style={{ background: "transparent", border: `1.5px dashed ${TOUCHUP}` }} /> touch-up hole
+                  </>
+                )}
               </span>
             )}
             <span>{Math.round(view.scale * 100)}% · wheel to zoom, drag to pan, double-click to fit</span>

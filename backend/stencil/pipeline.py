@@ -7,7 +7,8 @@ Stages and the params each depends on:
   bridges    + bridge_mm, bridges_per_island, bridge_hide_bias, enabled flags of layers 2..N
              (chain, darkest -> lightest; only enabled darker layers hide bridges)
   trace      + curve_smoothness, margin_mm                            (per layer)
-Colours are applied last and never trigger recomputation.
+             also derives each layer's touch-up mask from its visible bridges
+Colours and the touch-up export flag are applied last and never trigger recomputation.
 Export uses exactly the preview processing (same resolution, same caches).
 """
 from __future__ import annotations
@@ -35,6 +36,9 @@ _CACHE_SIZE = 4
 # Visible-bridge slivers thinner than this (bridge edges grazing a later layer's outline)
 # are within misregistration tolerance: not reported, not drawn.
 _VISIBLE_MIN_MM = 0.5
+# Touch-up holes are the visible bridges grown by this much (covers the soft edge a spray
+# leaves along a bridge), clipped to the area the layer was meant to paint.
+TOUCHUP_GROW_MM = 0.75
 _POOL = ThreadPoolExecutor(max_workers=8, thread_name_prefix="stencil")
 IDENTICAL_WARNING = ("Layers {a} and {b} are identical — the image has fewer distinct tones "
                      "than layers. Try fewer layers.")
@@ -42,6 +46,10 @@ IDENTICAL_WARNING = ("Layers {a} and {b} are identical — the image has fewer d
 
 class Superseded(Exception):
     """Raised by Pipeline.process when its `should_run` check fails after taking the lock."""
+
+
+class NoTouchup(Exception):
+    """The requested layer has no touch-up sheet (none of its bridges show)."""
 
 
 @dataclass
@@ -57,6 +65,8 @@ class LayerResult:
     islands_bridged: int
     visible_bridge_mm2: float
     cut_area_mm2: float
+    touchup_d: str  # touch-up sheet holes ("" when no bridge shows)
+    touchup_mm2: float
 
 
 @dataclass
@@ -82,6 +92,8 @@ class _Traced:
     visible_bridge_count: int
     visible_bridge_mm2: float
     cut_area_mm2: float
+    touchup_d: str
+    touchup_mm2: float
 
 
 class _LRU:
@@ -165,17 +177,19 @@ class Pipeline:
             hit = self._bridge.put(key, out)
         return hit
 
-    def _stage_trace(self, key, bridged: list[BridgeResult], p: Params,
-                     ppm: float) -> list[_Traced]:
+    def _stage_trace(self, key, cleaned: list[np.ndarray], bridged: list[BridgeResult],
+                     p: Params, ppm: float) -> list[_Traced]:
         hit = self._trace.get(key)
         if hit is None:
             self.stage_calls["trace"] += 1
             off = (p.margin_mm, p.margin_mm)
             vis_masks = [_significant(r.visible_bridges, ppm) for r in bridged]
+            touch_masks = list(_POOL.map(
+                lambda vc: touchup_mask(vc[0], vc[1], ppm, p.bridge_mm), zip(vis_masks, cleaned)))
             jobs = [
                 _POOL.submit(trace_mask, m, ppm, p.curve_smoothness, off)
-                for r, v in zip(bridged, vis_masks)
-                for m in (r.paint, r.bridges, v)
+                for r, v, t in zip(bridged, vis_masks, touch_masks)
+                for m in (r.paint, r.bridges, v, t)
             ]
             ds = [j.result() for j in jobs]
             area = 1.0 / (ppm * ppm)
@@ -186,10 +200,12 @@ class Pipeline:
                 if vis.any():
                     vis_n = cv2.connectedComponents(vis.astype(np.uint8), connectivity=8)[0] - 1
                 hit.append(_Traced(
-                    paint_d=ds[3 * i], bridges_d=ds[3 * i + 1], visible_bridges_d=ds[3 * i + 2],
+                    paint_d=ds[4 * i], bridges_d=ds[4 * i + 1], visible_bridges_d=ds[4 * i + 2],
                     visible_bridge_count=int(vis_n),
                     visible_bridge_mm2=float(vis.sum() * area),
                     cut_area_mm2=float(r.paint.sum() * area),
+                    touchup_d=ds[4 * i + 3],
+                    touchup_mm2=float(touch_masks[i].sum() * area),
                 ))
             self._trace.put(key, hit)
         return hit
@@ -239,7 +255,7 @@ class Pipeline:
                     list(cuts) if cuts else None, ppm)
         cleaned = timed("cleanup", self._stage_cleanup, k_clean, sep, p, ppm, inverted)
         bridged = timed("bridges", self._stage_bridges, k_bridge, cleaned, p, ppm, enabled)
-        traced = timed("trace", self._stage_trace, k_trace, bridged, p, ppm)
+        traced = timed("trace", self._stage_trace, k_trace, cleaned, bridged, p, ppm)
 
         colors = p.layer_colors if p.layer_colors and len(p.layer_colors) == n else sep.colors
 
@@ -263,13 +279,16 @@ class Pipeline:
                 islands_found=r.islands_found, islands_bridged=r.islands_bridged,
                 visible_bridge_mm2=round(t.visible_bridge_mm2, 3),
                 cut_area_mm2=round(t.cut_area_mm2, 3),
+                touchup_d=t.touchup_d, touchup_mm2=round(t.touchup_mm2, 3),
             ))
             if not enabled[i]:
                 continue
             if t.visible_bridge_count > 0:
+                fix = (" Its touch-up sheet fills them in." if p.touchup_sheets and t.touchup_d
+                       else "")
                 warnings.append(
                     f"Layer {i + 1}: {t.visible_bridge_count} bridge(s) visible "
-                    f"({t.visible_bridge_mm2:.1f} mm²) — not covered by a later layer."
+                    f"({t.visible_bridge_mm2:.1f} mm²) — not covered by a later layer.{fix}"
                 )
             unbridged = r.islands_found - r.islands_bridged
             if unbridged > 0:
@@ -297,17 +316,38 @@ class Pipeline:
                               layer.index, layer.color)
         return name, svg
 
-    def export_svgs(self, params: Params) -> dict[str, str]:
-        """One SVG per enabled layer; identical to the preview (`process(params)`)."""
-        res = self.process(params)
-        return dict(self._layer_svg(res, l) for l in res.layers if l.enabled)
+    def _touchup_svg(self, res: ProcessResult, layer: LayerResult) -> tuple[str, str]:
+        name = _layer_stem(layer) + "-touchup.svg"
+        svg = build_layer_svg(layer.touchup_d, res.image_w_mm, res.image_h_mm, res.margin_mm,
+                              layer.index, layer.color, touchup=True)
+        return name, svg
 
-    def export_layer(self, params: Params, index: int) -> tuple[str, str]:
-        """(filename, svg) for one layer (regardless of enabled). IndexError if out of range."""
+    def export_svgs(self, params: Params) -> dict[str, str]:
+        """One SVG per enabled layer, each followed by its touch-up sheet when it has one and
+        `touchup_sheets` is on; identical to the preview (`process(params)`)."""
+        res = self.process(params)
+        files: dict[str, str] = {}
+        for l in res.layers:
+            if not l.enabled:
+                continue
+            files.update([self._layer_svg(res, l)])
+            if params.touchup_sheets and l.touchup_d:
+                files.update([self._touchup_svg(res, l)])
+        return files
+
+    def export_layer(self, params: Params, index: int,
+                     touchup: bool = False) -> tuple[str, str]:
+        """(filename, svg) for one layer, or its touch-up sheet (regardless of enabled).
+        IndexError if out of range; NoTouchup if the layer has no touch-up sheet."""
         res = self.process(params)
         if not 0 <= index < len(res.layers):
             raise IndexError(index)
-        return self._layer_svg(res, res.layers[index])
+        layer = res.layers[index]
+        if touchup:
+            if not layer.touchup_d:
+                raise NoTouchup(index)
+            return self._touchup_svg(res, layer)
+        return self._layer_svg(res, layer)
 
 
     def export_pdf(self, params: Params, opts: PrintOptions,
@@ -328,11 +368,15 @@ class Pipeline:
             if not chosen:
                 raise ValueError("no enabled layers")
             name = f"stencils-{opts.paper}.pdf"
-        sheets = [
-            PrintSheet(title=f"Layer {l.index + 1} of {n}" + (" (inverted)" if l.inverted else ""),
-                       color=l.color, paint_d=l.paint_d)
-            for l in chosen
-        ]
+        sheets: list[PrintSheet] = []
+        for l in chosen:
+            sheets.append(PrintSheet(
+                title=f"Layer {l.index + 1} of {n}" + (" (inverted)" if l.inverted else ""),
+                color=l.color, paint_d=l.paint_d))
+            if params.touchup_sheets and l.touchup_d:
+                sheets.append(PrintSheet(
+                    title=f"Layer {l.index + 1} touch-up", color=l.color, paint_d=l.touchup_d,
+                    note=f"spray right after layer {l.index + 1}, same colour", partial=True))
         composite = [(l.color, l.paint_d) for l in res.layers if l.enabled]
         marks = registration_marks_d(res.sheet_w_mm, res.sheet_h_mm, res.margin_mm)
         pdf = build_print_pdf(sheets, res.sheet_w_mm, res.sheet_h_mm, marks, opts, composite,
@@ -344,6 +388,19 @@ def _layer_stem(layer: LayerResult) -> str:
     hex_part = re.sub(r"[^0-9A-Za-z]", "", layer.color)[:16]  # colours are user input
     suffix = "-inv" if layer.inverted else ""
     return f"layer-{layer.index + 1}-{hex_part}{suffix}"
+
+
+def touchup_mask(visible: np.ndarray, intended: np.ndarray, ppm: float,
+                 bridge_mm: float) -> np.ndarray:
+    """Holes of a layer's touch-up sheet: its visible bridges grown by TOUCHUP_GROW_MM and
+    clipped to `intended` (the layer's cut area before bridging), so the touch-up only paints
+    where that colour was meant to go anyway. Any card the holes enclose is bridged."""
+    if not visible.any():
+        return np.zeros_like(visible, dtype=bool)
+    r = max(1, int(round(TOUCHUP_GROW_MM * ppm)))
+    se = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * r + 1, 2 * r + 1))
+    holes = (cv2.dilate(visible.astype(np.uint8), se) > 0) & intended
+    return add_bridges(holes, None, ppm, bridge_mm, 1).paint
 
 
 def _significant(mask: np.ndarray, ppm: float) -> np.ndarray:

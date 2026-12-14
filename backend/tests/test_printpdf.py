@@ -157,7 +157,7 @@ def test_text_is_winansi_safe():
 # ------------------------------------------------------------------------- pipeline + API
 def test_pipeline_pdf_uses_the_preview_geometry():
     pipe = Pipeline(photo_like())
-    params = Params(width_mm=150)
+    params = Params(width_mm=150, touchup_sheets=False)
     res = pipe.process(params)
     name, data = pipe.export_pdf(params, PrintOptions())
     assert name == "stencils-a4.pdf"
@@ -188,7 +188,8 @@ def image_id(client):
 
 
 def test_api_pdf_export(client, image_id):
-    body = {"image_id": image_id, "params": {"width_mm": 500}, "format": "pdf",
+    body = {"image_id": image_id, "params": {"width_mm": 500, "touchup_sheets": False},
+            "format": "pdf",
             "print_options": {"paper": "a3", "overlap_mm": 15}}
     r = client.post("/api/export", json=body)
     assert r.status_code == 200, r.text

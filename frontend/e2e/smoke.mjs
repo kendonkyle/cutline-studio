@@ -141,6 +141,40 @@ await page.waitForTimeout(800);
 const banner = await page.locator(".error, .banner, [role=alert]").count();
 check(banner === 0, `no error banner after rapid slider drags (found ${banner})`);
 
+// Touch-up sheets: the composite fills visible bridges, each such layer offers a download
+let touchupLayers = 0;
+try {
+  const json = result;
+  const r0 = processResponse();
+  await page.getByRole("slider", { name: "Speck size", exact: true }).fill("12");
+  result = await (await r0).json();
+  const withTouchup = result.layers.filter((l) => l.enabled && l.touchup_d);
+  touchupLayers = withTouchup.length;
+  check(result.layers.every((l) => (l.visible_bridge_mm2 > 0) === !!l.touchup_d),
+    "a layer has a touch-up sheet exactly when its bridges show");
+  check(touchupLayers > 0, `some layers need touch-up sheets (${touchupLayers})`);
+  await page.waitForTimeout(300);
+  check((await page.locator("path[data-touchup]").count()) === touchupLayers, "composite shows the touch-up fills");
+  const li = withTouchup[0].index;
+  await page.getByRole("tab").nth(li + 1).click();
+  await page.waitForTimeout(200);
+  check((await page.locator(".touchup-outline").count()) === 1, `layer ${li + 1} view outlines its touch-up holes`);
+  await shot("09-touchup-layer");
+  await page.getByRole("tab").first().click();
+  const dlt = page.waitForEvent("download", { timeout: 30000 });
+  await page.getByRole("button", { name: `Download layer ${li + 1} touch-up sheet`, exact: true }).click();
+  const t = await dlt;
+  check(/^layer-\d+-[0-9a-f]+-touchup\.svg$/.test(t.suggestedFilename()), `touch-up SVG download (${t.suggestedFilename()})`);
+  const r1 = processResponse();
+  await page.getByLabel("Touch-up sheets for visible bridges").uncheck();
+  const off = await (await r1).json();
+  await page.waitForTimeout(300);
+  check((await page.locator("path[data-touchup]").count()) === 0, "touch-up off: composite shows the bridge gaps");
+  check(off.warnings.every((w) => !w.includes("touch-up")), "touch-up off: warnings don't mention it");
+} catch (e) {
+  check(false, `touch-up: ${e.message.split("\n")[0]}`);
+}
+
 // Print PDF: page grid on the preview, page count, download matches the summary
 try {
   const r = processResponse();
@@ -156,8 +190,16 @@ try {
   check((await grid.locator("rect").count()) === perSheet, `preview shows one rectangle per page (${perSheet})`);
   check(perSheet > 1, "a 600 mm sheet is split across Letter pages");
   const enabledLayers = json.layers.filter((l) => l.enabled).length;
+  const totalOff = +(await page.locator(".print-summary").getAttribute("data-pages"));
+  check(totalOff === 1 + enabledLayers * perSheet, `summary counts cover + ${enabledLayers} × ${perSheet} pages (${totalOff})`);
+  // touch-up sheets back on: they add only the pages that hold holes
+  const r2 = processResponse();
+  await page.getByLabel("Touch-up sheets for visible bridges").check();
+  await r2;
+  await page.waitForTimeout(300);
   const total = +(await page.locator(".print-summary").getAttribute("data-pages"));
-  check(total === 1 + enabledLayers * perSheet, `summary counts cover + ${enabledLayers} × ${perSheet} pages (${total})`);
+  check(total > totalOff && total <= totalOff + touchupLayers * perSheet,
+    `touch-up sheets add pages with holes only (${total - totalOff} of up to ${touchupLayers * perSheet})`);
   await shot("09-print-pages");
   const dlp = page.waitForEvent("download", { timeout: 60000 });
   await page.getByRole("button", { name: "Download PDF", exact: true }).click();
@@ -181,6 +223,9 @@ const download = await dl;
 const zipPath = path.join(outDir, download.suggestedFilename());
 await download.saveAs(zipPath);
 check(fs.statSync(zipPath).size > 1000, `zip downloaded: ${download.suggestedFilename()} (${fs.statSync(zipPath).size} bytes)`);
+const zipNames = new Set(fs.readFileSync(zipPath).toString("latin1").match(/layer-\d+-[0-9a-f]+(?:-inv)?(?:-touchup)?\.svg/g) ?? []);
+const touchNames = [...zipNames].filter((n) => n.endsWith("-touchup.svg"));
+check(touchNames.length > 0, `zip includes touch-up sheets (${touchNames.join(", ")})`);
 
 check(errors.length === 0, `no page errors${errors.length ? ": " + errors.join(" | ") : ""}`);
 await browser.close();

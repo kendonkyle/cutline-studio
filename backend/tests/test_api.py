@@ -50,7 +50,8 @@ def test_upload_process_export(client, image_id):
     assert r.headers["content-type"] == "application/zip"
     assert "stencils.zip" in r.headers["content-disposition"]
     names = zipfile.ZipFile(io.BytesIO(r.content)).namelist()
-    assert len(names) == 4 and all(n.endswith(".svg") for n in names)
+    assert all(n.endswith(".svg") for n in names)
+    assert len([n for n in names if not n.endswith("-touchup.svg")]) == 4
 
     r = client.post("/api/export", json={"image_id": image_id, "params": params, "layer": 0})
     assert r.status_code == 200

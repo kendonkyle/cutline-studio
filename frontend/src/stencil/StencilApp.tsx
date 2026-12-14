@@ -5,7 +5,7 @@ import { LayerList } from "../components/LayerList";
 import { Preview, type Tab } from "../components/Preview";
 import { PrintPanel } from "../components/PrintPanel";
 import { Warnings } from "../components/Warnings";
-import { planPages } from "../printLayout";
+import { planPages, sheetTiles } from "../printLayout";
 import {
   DEFAULT_PARAMS,
   DEFAULT_PRINT,
@@ -201,12 +201,14 @@ export default function StencilApp() {
   }, [abortInFlight]);
 
   const doExport = useCallback(
-    async (layer: number | null, format: "svg" | "pdf" = "svg") => {
+    async (layer: number | null, format: "svg" | "pdf" = "svg", touchup = false) => {
       if (!image) return;
-      setExporting(format === "pdf" ? "pdf" : layer === null ? "all" : `layer-${layer}`);
+      setExporting(
+        format === "pdf" ? "pdf" : layer === null ? "all" : touchup ? `touchup-${layer}` : `layer-${layer}`,
+      );
       try {
         await exportAndDownload(image.image_id, requestParams(params), layer,
-          format === "pdf" ? { format, print_options: printOptions } : {});
+          format === "pdf" ? { format, print_options: printOptions } : touchup ? { touchup } : {});
       } catch (err) {
         setError(`Export failed: ${err instanceof Error ? err.message : String(err)}`);
       } finally {
@@ -220,6 +222,22 @@ export default function StencilApp() {
     () => (result ? planPages(result.sheet_w_mm, result.sheet_h_mm, printOptions) : null),
     [result, printOptions],
   );
+  /** PDF pages per sheet: every enabled layer, then its touch-up sheet (only pages with holes). */
+  const { sheetPages, touchupPages } = useMemo(() => {
+    let sheetPages = 0;
+    let touchupPages = 0;
+    if (pageLayout)
+      layers.forEach((l, i) => {
+        if (!enabled[i]) return;
+        sheetPages += pageLayout.pages;
+        if (params.touchup_sheets && l.touchup_d) {
+          const n = sheetTiles(pageLayout, l.touchup_d, true).length;
+          sheetPages += n;
+          touchupPages += n;
+        }
+      });
+    return { sheetPages, touchupPages };
+  }, [pageLayout, layers, enabled, params.touchup_sheets]);
 
   const selectedLayer = tab.kind === "layer" ? tab.index : null;
 
@@ -248,6 +266,7 @@ export default function StencilApp() {
           uploading={uploading}
           onOpenFile={onOpenFile}
           pages={showPages ? pageLayout : null}
+          touchup={params.touchup_sheets}
         />
         <div className="rightcol">
           <LayerList
@@ -257,6 +276,7 @@ export default function StencilApp() {
             selected={selectedLayer}
             exporting={exporting}
             canExport={!!image && !!result && enabled.some(Boolean)}
+            touchup={params.touchup_sheets}
             onSelect={(i) => setTab({ kind: "layer", index: i })}
             onColor={(i, c) =>
               setColorOverrides((prev) => {
@@ -281,13 +301,15 @@ export default function StencilApp() {
               }))
             }
             onDownload={(i) => doExport(i)}
+            onDownloadTouchup={(i) => doExport(i, "svg", true)}
             onDownloadAll={() => doExport(null)}
           />
           <PrintPanel
             options={printOptions}
             onOptions={(patch) => setPrintOptions((o) => ({ ...o, ...patch }))}
             layout={pageLayout}
-            sheets={enabled.filter(Boolean).length}
+            sheetPages={sheetPages}
+            touchupPages={touchupPages}
             showPages={showPages}
             onShowPages={setShowPages}
             canExport={!!image && !!result && enabled.some(Boolean)}

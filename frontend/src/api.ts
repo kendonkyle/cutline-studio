@@ -76,6 +76,8 @@ export interface ExportOptions {
   /** svg (default): one layer's SVG, or a zip of all enabled layers. pdf: print PDF. */
   format?: "svg" | "pdf";
   print_options?: PrintOptions;
+  /** svg with a layer index: that layer's touch-up sheet. */
+  touchup?: boolean;
 }
 
 /**
@@ -102,7 +104,7 @@ export async function exportAndDownload(
         : `layer-${layer + 1}.pdf`
       : layer === null
         ? "stencils.zip"
-        : `layer-${layer + 1}.svg`;
+        : `layer-${layer + 1}${options.touchup ? "-touchup" : ""}.svg`;
   const filename = filenameFromDisposition(res.headers.get("Content-Disposition"), fallback);
   const url = URL.createObjectURL(blob);
   const a = document.createElement("a");

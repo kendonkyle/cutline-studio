@@ -54,12 +54,15 @@ def build_layer_svg(
     margin_mm: float,
     layer_index: int,
     color_hex: str,
+    touchup: bool = False,
 ) -> str:
-    """One layer's stencil sheet. `paint_d` must already be offset by the margin."""
+    """One layer's stencil sheet (or its touch-up sheet). `paint_d` must already be offset by
+    the margin."""
     W = _fmt(image_w_mm + 2 * margin_mm)
     H = _fmt(image_h_mm + 2 * margin_mm)
     w_f, h_f = float(W), float(H)
-    title = f"Layer {layer_index + 1} {color_hex}"
+    title = f"Layer {layer_index + 1}{' touch-up' if touchup else ''} {color_hex}"
+    touchup_attr = ' data-touchup="true"' if touchup else ""
     cuts = (
         f'<path d={quoteattr(paint_d)} fill="black" fill-rule="evenodd"/>' if paint_d else ""
     )
@@ -69,7 +72,7 @@ def build_layer_svg(
         '<?xml version="1.0" encoding="UTF-8"?>\n'
         f'<svg xmlns="http://www.w3.org/2000/svg" version="1.1" '
         f'width="{W}mm" height="{H}mm" viewBox="0 0 {W} {H}" '
-        f"data-color={quoteattr(color_hex)} data-layer=\"{layer_index}\">\n"
+        f"data-color={quoteattr(color_hex)} data-layer=\"{layer_index}\"{touchup_attr}>\n"
         f"<title>{escape(title)}</title>\n"
         f'<rect x="0" y="0" width="{W}" height="{H}" fill="none" stroke="black" '
         f'stroke-width="{_fmt(FRAME_STROKE_MM)}"/>\n'

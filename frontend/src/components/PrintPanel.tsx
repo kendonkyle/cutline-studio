@@ -7,8 +7,10 @@ interface PrintPanelProps {
   onOptions: (patch: Partial<PrintOptions>) => void;
   /** Page grid for one sheet at the current size, or null before the first result. */
   layout: PageLayout | null;
-  /** Number of sheets the PDF will contain (enabled layers). */
-  sheets: number;
+  /** Pages of all the sheets the PDF will contain (cover not included). */
+  sheetPages: number;
+  /** Pages of those that belong to touch-up sheets. */
+  touchupPages: number;
   showPages: boolean;
   onShowPages: (on: boolean) => void;
   canExport: boolean;
@@ -22,13 +24,8 @@ const ORIENTATIONS: { id: PrintOptions["orientation"]; label: string }[] = [
   { id: "landscape", label: "Landscape" },
 ];
 
-/** Total pages in the PDF: a cover page plus every sheet's pages. */
-export function pdfPageCount(layout: PageLayout, sheets: number): number {
-  return 1 + sheets * layout.pages;
-}
-
 export function PrintPanel(props: PrintPanelProps) {
-  const { options: o, onOptions, layout, sheets, showPages, onShowPages, canExport, exporting, onDownload } = props;
+  const { options: o, onOptions, layout, sheetPages, touchupPages, showPages, onShowPages, canExport, exporting, onDownload } = props;
   const paper = PAPER_NAMES[o.paper];
   let summary = "Open an image to see the pages.";
   if (layout) {
@@ -36,7 +33,8 @@ export function PrintPanel(props: PrintPanelProps) {
       layout.pages === 1
         ? `Each sheet fits on one ${paper} page (${layout.orientation}).`
         : `Each sheet takes ${layout.pages} ${paper} pages (${layout.orientation}, ${layout.rows} × ${layout.cols}).`;
-    summary = `${per} ${pdfPageCount(layout, sheets)} pages with the cover.`;
+    const touch = touchupPages ? `, ${touchupPages} of them for touch-up sheets` : "";
+    summary = `${per} ${1 + sheetPages} pages with the cover${touch}.`;
   }
   return (
     <section className="panel print-panel">
@@ -77,7 +75,7 @@ export function PrintPanel(props: PrintPanelProps) {
           <input type="checkbox" checked={showPages} onChange={(e) => onShowPages(e.target.checked)} />
           Show pages on the preview
         </label>
-        <p className="hint print-summary" data-pages={layout ? pdfPageCount(layout, sheets) : undefined}>
+        <p className="hint print-summary" data-pages={layout ? 1 + sheetPages : undefined}>
           {summary}
         </p>
       </div>

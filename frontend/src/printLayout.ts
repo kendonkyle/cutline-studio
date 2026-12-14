@@ -78,6 +78,65 @@ function layout(sheetW: number, sheetH: number, o: PrintOptions, landscape: bool
   };
 }
 
+const TOKEN = /[A-Za-z]|[-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?/g;
+const ARGS: Record<string, number> = { M: 2, L: 2, C: 6 };
+
+/** [x0, y0, x1, y1] of every subpath of SVG path data (M/L/C/Z), control points included. */
+export function subpathBoxes(d: string): [number, number, number, number][] {
+  const toks = d.match(TOKEN) ?? [];
+  const boxes: [number, number, number, number][] = [];
+  let cmd = "";
+  let cx = 0, cy = 0, sx = 0, sy = 0;
+  for (let i = 0; i < toks.length; ) {
+    const t = toks[i];
+    if (/[A-Za-z]/.test(t)) {
+      cmd = t;
+      i++;
+      if (cmd === "Z" || cmd === "z") {
+        cx = sx;
+        cy = sy;
+        continue;
+      }
+      if (!(cmd.toUpperCase() in ARGS)) return boxes;
+    }
+    const up = cmd.toUpperCase();
+    const k = ARGS[up];
+    if (!k || i + k > toks.length) return boxes;
+    const v = toks.slice(i, i + k).map(Number);
+    i += k;
+    if (cmd !== up) for (let j = 0; j < k; j += 2) (v[j] += cx), (v[j + 1] += cy);
+    if (up === "M") boxes.push([v[0], v[1], v[0], v[1]]);
+    const b = boxes[boxes.length - 1];
+    if (b)
+      for (let j = 0; j < k; j += 2) {
+        b[0] = Math.min(b[0], v[j]);
+        b[1] = Math.min(b[1], v[j + 1]);
+        b[2] = Math.max(b[2], v[j]);
+        b[3] = Math.max(b[3], v[j + 1]);
+      }
+    cx = v[k - 2];
+    cy = v[k - 1];
+    if (up === "M") {
+      sx = cx;
+      sy = cy;
+      cmd = cmd === "m" ? "l" : "L";
+    }
+  }
+  return boxes;
+}
+
+/**
+ * Pages a sheet is printed on: all of them, or for a partial sheet (touch-up) only those whose
+ * printable area meets one of its shapes. Mirrors printpdf.sheet_tiles.
+ */
+export function sheetTiles(layout: PageLayout, d: string, partial: boolean): Tile[] {
+  if (!partial || layout.pages === 1) return layout.tiles;
+  const boxes = subpathBoxes(d);
+  return layout.tiles.filter((t) =>
+    boxes.some(([x0, y0, x1, y1]) => x0 < t.x + layout.areaW && x1 > t.x && y0 < t.y + layout.areaH && y1 > t.y),
+  );
+}
+
 /** Auto orientation: fewer pages; on a tie the paper's long side follows the sheet's. */
 export function planPages(sheetW: number, sheetH: number, o: PrintOptions): PageLayout {
   if (o.orientation === "portrait") return layout(sheetW, sheetH, o, false);
