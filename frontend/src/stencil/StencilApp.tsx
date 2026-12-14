@@ -3,10 +3,40 @@ import { ApiError, exportAndDownload, processImage, uploadImage } from "../api";
 import { Controls } from "../components/Controls";
 import { LayerList } from "../components/LayerList";
 import { Preview, type Tab } from "../components/Preview";
+import { PrintPanel } from "../components/PrintPanel";
 import { Warnings } from "../components/Warnings";
-import { DEFAULT_PARAMS, type LoadedImage, type Params, type ProcessResult } from "../types";
+import { planPages } from "../printLayout";
+import {
+  DEFAULT_PARAMS,
+  DEFAULT_PRINT,
+  type LoadedImage,
+  type Params,
+  type PrintOptions,
+  type ProcessResult,
+} from "../types";
 
 const DEBOUNCE_MS = 250;
+const PRINT_KEY = "stencil.print";
+
+/** Print settings are a preference: kept across sessions, validated on load. */
+function loadPrint(): { options: PrintOptions; showPages: boolean } {
+  try {
+    const raw = JSON.parse(localStorage.getItem(PRINT_KEY) ?? "null");
+    if (raw && typeof raw === "object") {
+      const o = { ...DEFAULT_PRINT, ...raw.options } as PrintOptions;
+      const ok =
+        ["a4", "letter", "a3", "tabloid"].includes(o.paper) &&
+        ["auto", "portrait", "landscape"].includes(o.orientation) &&
+        o.page_margin_mm >= 3 && o.page_margin_mm <= 25 &&
+        o.overlap_mm >= 0 && o.overlap_mm <= 30 &&
+        typeof o.ink_saver === "boolean";
+      if (ok) return { options: o, showPages: raw.showPages === true };
+    }
+  } catch {
+    /* ignore */
+  }
+  return { options: DEFAULT_PRINT, showPages: false };
+}
 
 /**
  * Fields of the full request that require a backend round-trip. Colours and substrate are
@@ -30,6 +60,16 @@ export default function StencilApp() {
   const [error, setError] = useState<string | null>(null);
   const [tab, setTab] = useState<Tab>({ kind: "composite" });
   const [exporting, setExporting] = useState<string | null>(null);
+  const [printOptions, setPrintOptions] = useState<PrintOptions>(() => loadPrint().options);
+  const [showPages, setShowPages] = useState(() => loadPrint().showPages);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(PRINT_KEY, JSON.stringify({ options: printOptions, showPages }));
+    } catch {
+      /* ignore */
+    }
+  }, [printOptions, showPages]);
 
   const layers = useMemo(() => result?.layers ?? [], [result]);
 
@@ -161,18 +201,24 @@ export default function StencilApp() {
   }, [abortInFlight]);
 
   const doExport = useCallback(
-    async (layer: number | null) => {
+    async (layer: number | null, format: "svg" | "pdf" = "svg") => {
       if (!image) return;
-      setExporting(layer === null ? "all" : `layer-${layer}`);
+      setExporting(format === "pdf" ? "pdf" : layer === null ? "all" : `layer-${layer}`);
       try {
-        await exportAndDownload(image.image_id, requestParams(params), layer);
+        await exportAndDownload(image.image_id, requestParams(params), layer,
+          format === "pdf" ? { format, print_options: printOptions } : {});
       } catch (err) {
         setError(`Export failed: ${err instanceof Error ? err.message : String(err)}`);
       } finally {
         setExporting(null);
       }
     },
-    [image, params, requestParams],
+    [image, params, requestParams, printOptions],
+  );
+
+  const pageLayout = useMemo(
+    () => (result ? planPages(result.sheet_w_mm, result.sheet_h_mm, printOptions) : null),
+    [result, printOptions],
   );
 
   const selectedLayer = tab.kind === "layer" ? tab.index : null;
@@ -201,6 +247,7 @@ export default function StencilApp() {
           lastMs={lastMs}
           uploading={uploading}
           onOpenFile={onOpenFile}
+          pages={showPages ? pageLayout : null}
         />
         <div className="rightcol">
           <LayerList
@@ -235,6 +282,17 @@ export default function StencilApp() {
             }
             onDownload={(i) => doExport(i)}
             onDownloadAll={() => doExport(null)}
+          />
+          <PrintPanel
+            options={printOptions}
+            onOptions={(patch) => setPrintOptions((o) => ({ ...o, ...patch }))}
+            layout={pageLayout}
+            sheets={enabled.filter(Boolean).length}
+            showPages={showPages}
+            onShowPages={setShowPages}
+            canExport={!!image && !!result && enabled.some(Boolean)}
+            exporting={exporting === "pdf"}
+            onDownload={() => doExport(null, "pdf")}
           />
           <Warnings warnings={result?.warnings ?? []} />
         </div>

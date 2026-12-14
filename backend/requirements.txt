@@ -9,4 +9,5 @@ scipy>=1.11
 pillow>=10.3
 pytest>=8.2
 httpx>=0.27
+pypdf>=4.0  # tests: reads the print PDFs
 svgelements>=1.9

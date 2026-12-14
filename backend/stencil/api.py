@@ -7,6 +7,7 @@ import threading
 import uuid
 from collections import OrderedDict
 from pathlib import Path
+from typing import Literal
 
 from fastapi import FastAPI, File, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
@@ -20,7 +21,7 @@ from cutfile.api import router as cutfile_router
 from pbn.api import router as pbn_router
 
 from .export import build_zip
-from .params import Params
+from .params import Params, PrintOptions
 from .pipeline import Pipeline, Superseded
 from .separation import TOO_LARGE, load_image, resize_max
 
@@ -63,6 +64,9 @@ class ProcessRequest(BaseModel):
 
 class ExportRequest(ProcessRequest):
     layer: int | None = None
+    # svg: one layer's SVG, or a zip of all enabled layers; pdf: print PDF (one layer or all)
+    format: Literal["svg", "pdf"] = "svg"
+    print_options: PrintOptions = Field(default_factory=PrintOptions)
 
 
 def _get(image_id: str) -> _Slot:
@@ -120,6 +124,15 @@ def process(req: ProcessRequest):
 def export(req: ExportRequest):
     """Never superseded; same processing (and caches) as the preview."""
     pipe = _get(req.image_id).pipe
+    if req.format == "pdf":
+        try:
+            name, pdf = pipe.export_pdf(req.params, req.print_options, req.layer)
+        except IndexError:
+            raise HTTPException(404, "no such layer")
+        except ValueError:
+            raise HTTPException(400, "no layer is enabled")
+        return Response(pdf, media_type="application/pdf",
+                        headers={"Content-Disposition": f'attachment; filename="{name}"'})
     if req.layer is None:
         body = build_zip(pipe.export_svgs(req.params))
         return Response(body, media_type="application/zip",

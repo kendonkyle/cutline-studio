@@ -141,6 +141,39 @@ await page.waitForTimeout(800);
 const banner = await page.locator(".error, .banner, [role=alert]").count();
 check(banner === 0, `no error banner after rapid slider drags (found ${banner})`);
 
+// Print PDF: page grid on the preview, page count, download matches the summary
+try {
+  const r = processResponse();
+  await page.getByRole("slider", { name: "Width", exact: true }).fill("600");
+  const json = await (await r).json();
+  await page.waitForTimeout(300);
+  await page.getByLabel("Paper").selectOption("letter");
+  await page.getByRole("radio", { name: "Portrait", exact: true }).click();
+  await page.getByLabel("Show pages on the preview").check();
+  const grid = page.locator(".page-grid");
+  await grid.waitFor();
+  const perSheet = +(await grid.getAttribute("data-pages"));
+  check((await grid.locator("rect").count()) === perSheet, `preview shows one rectangle per page (${perSheet})`);
+  check(perSheet > 1, "a 600 mm sheet is split across Letter pages");
+  const enabledLayers = json.layers.filter((l) => l.enabled).length;
+  const total = +(await page.locator(".print-summary").getAttribute("data-pages"));
+  check(total === 1 + enabledLayers * perSheet, `summary counts cover + ${enabledLayers} × ${perSheet} pages (${total})`);
+  await shot("09-print-pages");
+  const dlp = page.waitForEvent("download", { timeout: 60000 });
+  await page.getByRole("button", { name: "Download PDF", exact: true }).click();
+  const pdf = await dlp;
+  check(pdf.suggestedFilename() === "stencils-letter.pdf", `PDF filename (${pdf.suggestedFilename()})`);
+  const pdfPath = path.join(outDir, pdf.suggestedFilename());
+  await pdf.saveAs(pdfPath);
+  const body = fs.readFileSync(pdfPath).toString("latin1");
+  const pagesInPdf = (body.match(/\/Type \/Page\b(?!s)/g) ?? []).length;
+  check(body.startsWith("%PDF-") && pagesInPdf === total, `PDF has the pages the panel promised (${pagesInPdf})`);
+  await page.getByLabel("Show pages on the preview").uncheck();
+  check((await page.locator(".page-grid").count()) === 0, "page grid hides again");
+} catch (e) {
+  check(false, `print PDF: ${e.message.split("\n")[0]}`);
+}
+
 // Export zip
 const dl = page.waitForEvent("download", { timeout: 30000 });
 await page.getByRole("button", { name: /Download all/ }).click();

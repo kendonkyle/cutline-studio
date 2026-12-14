@@ -180,6 +180,15 @@ button.small.toggle.on { background: var(--accent); border-color: var(--accent);
 .badge.ok { background: var(--ok-bg); color: var(--ok); }
 .badge.inv { background: var(--accent); color: #fff; }
 
+.print-body { display: flex; flex-direction: column; gap: 10px; padding: 10px 12px; }
+.print-summary { line-height: 1.4; }
+.check-row { display: flex; align-items: center; gap: 8px; font-size: 13px; cursor: pointer; }
+.check-row input { accent-color: var(--accent); margin: 0; }
+select { font: inherit; font-size: 13px; color: var(--text); background: var(--panel-2); border: 1px solid var(--border); border-radius: 6px; padding: 4px 8px; }
+select:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.page-grid rect { fill: none; stroke: #2a6bff; stroke-width: 1.5; stroke-dasharray: 6 4; }
+.page-grid text { fill: #2a6bff; font-weight: 700; font-family: system-ui, sans-serif; user-select: none; }
+
 .warnings .count { font-size: 11px; font-weight: 600; background: var(--danger-bg); color: var(--danger); border-radius: 10px; padding: 1px 7px; }
 .warnings li { padding: 8px 12px; border-bottom: 1px solid var(--border); font-size: 13px; line-height: 1.4; }
 .warnings li:last-child { border-bottom: none; }

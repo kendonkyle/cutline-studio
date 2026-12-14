@@ -83,3 +83,20 @@ export interface UploadResult {
 export interface LoadedImage extends UploadResult {
   name: string;
 }
+
+/** Mirrors backend/stencil/params.py `PrintOptions` (print PDF layout). Lengths in mm. */
+export interface PrintOptions {
+  paper: "a4" | "letter" | "a3" | "tabloid";
+  orientation: "auto" | "portrait" | "landscape";
+  page_margin_mm: number;
+  overlap_mm: number;
+  ink_saver: boolean;
+}
+
+export const DEFAULT_PRINT: PrintOptions = {
+  paper: "a4",
+  orientation: "auto",
+  page_margin_mm: 8,
+  overlap_mm: 10,
+  ink_saver: false,
+};

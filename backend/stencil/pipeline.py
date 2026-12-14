@@ -25,8 +25,9 @@ import numpy as np
 
 from .bridges import BridgeResult, add_bridges
 from .cleanup import cleanup_mask
-from .export import build_layer_svg
-from .params import MAT_SIZES_MM, Params
+from .export import build_layer_svg, registration_marks_d
+from .params import MAT_SIZES_MM, Params, PrintOptions
+from .printpdf import PrintSheet, build_print_pdf
 from .separation import Separation, layer_masks, resize_max, separate
 from .trace import trace_mask
 
@@ -291,9 +292,7 @@ class Pipeline:
         )
 
     def _layer_svg(self, res: ProcessResult, layer: LayerResult) -> tuple[str, str]:
-        hex_part = re.sub(r"[^0-9A-Za-z]", "", layer.color)[:16]  # colours are user input
-        suffix = "-inv" if layer.inverted else ""
-        name = f"layer-{layer.index + 1}-{hex_part}{suffix}.svg"
+        name = _layer_stem(layer) + ".svg"
         svg = build_layer_svg(layer.paint_d, res.image_w_mm, res.image_h_mm, res.margin_mm,
                               layer.index, layer.color)
         return name, svg
@@ -309,6 +308,42 @@ class Pipeline:
         if not 0 <= index < len(res.layers):
             raise IndexError(index)
         return self._layer_svg(res, res.layers[index])
+
+
+    def export_pdf(self, params: Params, opts: PrintOptions,
+                   index: int | None = None) -> tuple[str, bytes]:
+        """(filename, pdf) for printing: cover page + every enabled layer (or only layer
+        `index`, regardless of enabled), true size, split across pages as needed. Same
+        geometry as the preview and the SVGs. IndexError if `index` is out of range;
+        ValueError if no layer is enabled."""
+        res = self.process(params)
+        n = len(res.layers)
+        if index is not None:
+            if not 0 <= index < n:
+                raise IndexError(index)
+            chosen = [res.layers[index]]
+            name = f"{_layer_stem(res.layers[index])}-{opts.paper}.pdf"
+        else:
+            chosen = [l for l in res.layers if l.enabled]
+            if not chosen:
+                raise ValueError("no enabled layers")
+            name = f"stencils-{opts.paper}.pdf"
+        sheets = [
+            PrintSheet(title=f"Layer {l.index + 1} of {n}" + (" (inverted)" if l.inverted else ""),
+                       color=l.color, paint_d=l.paint_d)
+            for l in chosen
+        ]
+        composite = [(l.color, l.paint_d) for l in res.layers if l.enabled]
+        marks = registration_marks_d(res.sheet_w_mm, res.sheet_h_mm, res.margin_mm)
+        pdf = build_print_pdf(sheets, res.sheet_w_mm, res.sheet_h_mm, marks, opts, composite,
+                              params.substrate_color, title=f"Stencil, {n} layers")
+        return name, pdf
+
+
+def _layer_stem(layer: LayerResult) -> str:
+    hex_part = re.sub(r"[^0-9A-Za-z]", "", layer.color)[:16]  # colours are user input
+    suffix = "-inv" if layer.inverted else ""
+    return f"layer-{layer.index + 1}-{hex_part}{suffix}"
 
 
 def _significant(mask: np.ndarray, ppm: float) -> np.ndarray:

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent } from "react";
 import { originalImageUrl } from "../api";
 import { registrationMarksD } from "../geometry";
+import type { PageLayout } from "../printLayout";
 import type { LoadedImage, ProcessResult } from "../types";
 
 export type Tab = { kind: "composite" } | { kind: "layer"; index: number } | { kind: "original" };
@@ -22,6 +23,8 @@ interface PreviewProps {
   lastMs: number | null;
   uploading: boolean;
   onOpenFile: (f: File) => void;
+  /** Print page grid to draw over the sheet, or null. */
+  pages: PageLayout | null;
 }
 
 interface View {
@@ -32,7 +35,7 @@ interface View {
 const IDENTITY: View = { scale: 1, tx: 0, ty: 0 };
 
 export function Preview(props: PreviewProps) {
-  const { tab, onTab, image, result, colors, enabled, substrate, busy, lastMs, uploading, onOpenFile } = props;
+  const { tab, onTab, image, result, colors, enabled, substrate, busy, lastMs, uploading, onOpenFile, pages } = props;
   const [view, setView] = useState<View>(IDENTITY);
   const [dragOver, setDragOver] = useState(false);
   const viewportRef = useRef<HTMLDivElement>(null);
@@ -115,6 +118,7 @@ export function Preview(props: PreviewProps) {
         viewBox={`0 0 ${W} ${H}`}
         preserveAspectRatio="xMidYMid meet"
         xmlns="http://www.w3.org/2000/svg"
+        style={pages ? { overflow: "visible" } : undefined}
       >
         {layerTab === null ? (
           <g>
@@ -143,6 +147,7 @@ export function Preview(props: PreviewProps) {
             <rect x={0} y={0} width={W} height={H} fill="none" stroke="#000" strokeWidth={1.5} vectorEffect="non-scaling-stroke" />
           </g>
         )}
+        {pages && <PageGrid pages={pages} />}
       </svg>
     );
   }
@@ -204,6 +209,23 @@ export function Preview(props: PreviewProps) {
         )}
       </div>
     </section>
+  );
+}
+
+/** Printable area of every page, in sheet mm (pages overlap where the sheet is split). */
+function PageGrid({ pages }: { pages: PageLayout }) {
+  const fs = Math.max(4, Math.min(pages.areaW, pages.areaH) * 0.07);
+  return (
+    <g className="page-grid" data-pages={pages.pages}>
+      {pages.tiles.map((t) => (
+        <g key={t.label}>
+          <rect x={t.x} y={t.y} width={pages.areaW} height={pages.areaH} vectorEffect="non-scaling-stroke" />
+          <text x={t.x + fs * 0.4} y={t.y + fs * 1.1} fontSize={fs}>
+            {t.label}
+          </text>
+        </g>
+      ))}
+    </g>
   );
 }
 

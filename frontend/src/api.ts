@@ -1,4 +1,4 @@
-import type { Params, ProcessResult, UploadResult } from "./types";
+import type { Params, PrintOptions, ProcessResult, UploadResult } from "./types";
 
 export class ApiError extends Error {
   constructor(message: string, public status: number) {
@@ -72,20 +72,37 @@ export function filenameFromDisposition(header: string | null, fallback: string)
   return plain ? plain[1].trim() : fallback;
 }
 
-/** POST /api/export; `layer` null → zip of all enabled layers. Triggers a browser download. */
+export interface ExportOptions {
+  /** svg (default): one layer's SVG, or a zip of all enabled layers. pdf: print PDF. */
+  format?: "svg" | "pdf";
+  print_options?: PrintOptions;
+}
+
+/**
+ * POST /api/export; `layer` null → all enabled layers (zip of SVGs, or one PDF).
+ * Triggers a browser download.
+ */
 export async function exportAndDownload(
   imageId: string,
   params: Params,
   layer: number | null,
+  options: ExportOptions = {},
 ): Promise<string> {
   const res = await fetch("/api/export", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ image_id: imageId, params, layer }),
+    body: JSON.stringify({ image_id: imageId, params, layer, ...options }),
   });
   if (!res.ok) throw await errorFrom(res);
   const blob = await res.blob();
-  const fallback = layer === null ? "stencils.zip" : `layer-${layer + 1}.svg`;
+  const fallback =
+    options.format === "pdf"
+      ? layer === null
+        ? "stencils.pdf"
+        : `layer-${layer + 1}.pdf`
+      : layer === null
+        ? "stencils.zip"
+        : `layer-${layer + 1}.svg`;
   const filename = filenameFromDisposition(res.headers.get("Content-Disposition"), fallback);
   const url = URL.createObjectURL(blob);
   const a = document.createElement("a");

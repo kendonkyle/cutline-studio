@@ -70,6 +70,28 @@ For frontend development with hot reload: run `./run.sh` in one terminal and
 four corners of every layer — line the crosses up when stacking layers to spray. Import into
 CanvasWorkspace / ScanNCut; the size is preserved.
 
+## Printing (cut by hand)
+
+No cutting machine? The **Print (PDF)** panel makes one PDF with every enabled layer at true
+size, ready to print, cut with a craft knife and spray:
+
+- **Paper** A4, Letter, A3 or Tabloid; **orientation** Auto (fewest pages; on a tie the paper
+  follows the sheet's long side), Portrait or Landscape.
+- A sheet bigger than the paper is **split across pages** with the chosen **overlap** (default
+  10 mm). Pages are labelled by row letter and column number (A1 is top left). A dashed trim line
+  runs down the middle of each overlap with half crosses on it: trim each page along the dashed
+  line at its left and top edges, lay it over its neighbour so the crosses and the drawing line
+  up, and tape it.
+- **Page margin** (default 8 mm) is your printer's unprintable edge; nothing is drawn there.
+- **Ink saver** outlines the cut areas instead of filling them black.
+- **Show pages on the preview** draws the page grid over the sheet, and the panel shows how many
+  pages the PDF will have.
+- The first page is a cover: print instructions, a **50 mm square to check the scale** (print at
+  100 % / Actual size, never "Fit to page"), the layers in spraying order with their page
+  numbers, and an assembly map.
+
+The PDF uses exactly the preview's geometry, like the SVGs.
+
 ## Cut File Maker
 
 Open it from the top bar (or `http://127.0.0.1:8000/#/cut`).
