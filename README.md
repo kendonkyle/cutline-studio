@@ -55,6 +55,12 @@ For frontend development with hot reload: run `./run.sh` in one terminal and
   background is *Unpainted* (card on every layer, so the surface shows) or *Layer 1 colour* (only
   the base layer paints it). Tone cuts and layer colours then come from the subject alone. Marks
   are stored in the photo's own pixels, so they stay put when you crop or turn.
+- **Text** stencils: *Text…* under *Image & size* takes up to 8 lines of lettering, a font
+  (*Bold sans*, *Stencil*, *Condensed*, *Rounded*, *Serif* or *Typewriter*; each uses the
+  closest font installed, so *Stencil* falls back to a bold sans without one) and letter spacing. *Create text stencil*
+  draws it in the browser at about 4000 px on its long side and opens it as the image (named
+  after the first line) with the *Single sheet* preset and a 50% tone cut, so you get one
+  black-and-white sheet. The centres of O, A, D, R and so on are islands, so bridges hold them on.
 - **Start from** a preset, then fine-tune. Presets keep the width, margin, detail, substrate and
   touch-up setting, and stay highlighted until you change something:
   - *Single sheet* — one black-and-white stencil: two tones with the light base layer off (the

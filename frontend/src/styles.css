@@ -250,3 +250,7 @@ select:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .edit-bar .segmented button, .edit-bar > button { white-space: nowrap; }
 .crop-bar button.primary { width: auto; }
 .crop-bar > span { max-width: 360px; }
+.text-toggle { width: 100%; margin-top: 6px; }
+.text-toggle.active { background: var(--panel-2); }
+.text-form { display: flex; flex-direction: column; gap: 8px; padding: 8px 0 4px; }
+.text-form textarea { font: inherit; font-size: 14px; resize: vertical; min-height: 56px; padding: 6px 8px; border: 1px solid var(--border); border-radius: 6px; background: var(--panel-2); color: var(--text); }

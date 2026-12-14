@@ -1,6 +1,7 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { adjustedSize, isDefaultAdjust, mirror, turn } from "../adjust";
 import { PRESETS } from "../stencil/presets";
+import { MAX_TEXT_CHARS, TEXT_FONTS, textLines, type TextOptions } from "../stencil/text";
 import { DEFAULT_ADJUST, type Adjust, type LoadedImage, type Params, type ProcessResult } from "../types";
 
 /** Background marks tool state (StencilApp). */
@@ -116,11 +117,17 @@ interface ControlsProps {
   cropping: boolean;
   onCropping: (on: boolean) => void;
   marks: MarkTools;
+  /** Make a text stencil (draws the text, then opens it like a photo). */
+  onText: (o: TextOptions) => void;
 }
 
 export function Controls({
-  params, image, result, onChange, onReset, onOpenFile, activePreset, onPreset, cropping, onCropping, marks,
+  params, image, result, onChange, onReset, onOpenFile, activePreset, onPreset, cropping, onCropping, marks, onText,
 }: ControlsProps) {
+  const [textOpen, setTextOpen] = useState(false);
+  const [text, setText] = useState("");
+  const [fontId, setFontId] = useState(TEXT_FONTS[0].id);
+  const [spacing, setSpacing] = useState(0.05);
   const p = params;
   const adj = p.adjust;
   const setAdjust = (patch: Partial<Adjust>) => onChange({ adjust: { ...adj, ...patch } });
@@ -155,6 +162,36 @@ export function Controls({
             />
             {image ? "Open another image…" : "Open image…"}
           </label>
+          <button className={`text-toggle ${textOpen ? "active" : ""}`} aria-expanded={textOpen}
+            onClick={() => setTextOpen((o) => !o)} title="Make a stencil of some text">
+            {textOpen ? "Close text" : "Text…"}
+          </button>
+          {textOpen && (
+            <div className="text-form">
+              <textarea aria-label="Stencil text" rows={3} maxLength={MAX_TEXT_CHARS} value={text}
+                placeholder="Type the text (Enter for a new line)" onChange={(e) => setText(e.target.value)} />
+              <div className="field-row">
+                <label htmlFor="text-font">Font</label>
+                <select id="text-font" value={fontId} onChange={(e) => setFontId(e.target.value)}>
+                  {TEXT_FONTS.map((f) => (
+                    <option key={f.id} value={f.id}>
+                      {f.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <Slider label="Letter spacing" unit="em" value={spacing} min={-0.05} max={0.5} step={0.01} decimals={2}
+                hint="Extra space between letters: more space gives sturdier card between them" onChange={setSpacing} />
+              <button className="primary" disabled={!textLines(text).length}
+                onClick={() => onText({ text, font: TEXT_FONTS.find((f) => f.id === fontId)!, spacing })}>
+                Create text stencil
+              </button>
+              <p className="hint">
+                One black-and-white sheet. Closed letter centres (A, O, R…) get bridges; set the width
+                above.
+              </p>
+            </div>
+          )}
           {image && (
             <div className="meta">
               <div className="filename" title={image.name}>{image.name}</div>

@@ -7,6 +7,7 @@ import { PrintPanel } from "../components/PrintPanel";
 import { Warnings } from "../components/Warnings";
 import { planPages, sheetTiles } from "../printLayout";
 import { PRESETS, matchingPreset, presetParams } from "./presets";
+import { renderText, type TextOptions } from "./text";
 import {
   DEFAULT_ADJUST,
   DEFAULT_BACKGROUND,
@@ -296,7 +297,7 @@ export default function StencilApp() {
   }, []);
   const activePreset = matchingPreset(params, enabledOverrides, colorOverrides)?.id ?? null;
 
-  const onOpenFile = useCallback(async (file: File) => {
+  const onOpenFile = useCallback(async (file: File, then?: { preset: string; toneCuts?: number[] }) => {
     if (!file.type.startsWith("image/") && !/\.(png|jpe?g|webp|bmp|tiff?)$/i.test(file.name)) {
       setError(`“${file.name}” doesn't look like an image.`);
       return;
@@ -323,6 +324,14 @@ export default function StencilApp() {
       histRef.current = { past: [], future: [] };
       setHistVersion((v) => v + 1);
       setImage({ ...up, name: file.name });
+      if (then) {
+        const preset = PRESETS.find((pr) => pr.id === then.preset);
+        if (preset) {
+          setParams((p) => ({ ...presetParams(preset, p), tone_cuts: then.toneCuts ?? null }));
+          setEnabledOverrides(preset.enabled ? [...preset.enabled] : []);
+          setColorOverrides(preset.colors ? [...preset.colors] : []);
+        }
+      }
       setTab((t) => (t.kind === "original" || t.kind === "compare" ? t : { kind: "composite" }));
       setError(null);
     } catch (err) {
@@ -333,6 +342,19 @@ export default function StencilApp() {
   }, [abortInFlight]);
 
   /** Cut files in the chosen format (`print` = the print PDF instead). */
+  /** A text stencil: one black-and-white sheet, threshold at mid-grey. */
+  const onText = useCallback(
+    async (o: TextOptions) => {
+      try {
+        const file = await renderText(o);
+        await onOpenFile(file, { preset: "single", toneCuts: [0.5] });
+      } catch (err) {
+        setError(`Text failed: ${err instanceof Error ? err.message : String(err)}`);
+      }
+    },
+    [onOpenFile],
+  );
+
   const doExport = useCallback(
     async (layer: number | null, print = false, touchup = false) => {
       if (!image) return;
@@ -398,7 +420,7 @@ export default function StencilApp() {
       )}
       <div className="main">
         <Controls params={params} image={image} result={result} onChange={onChange} onReset={onReset} onOpenFile={onOpenFile}
-          activePreset={activePreset} onPreset={onPreset}
+          activePreset={activePreset} onPreset={onPreset} onText={onText}
           cropping={cropping}
           onCropping={(on) => {
             setCropping(on);

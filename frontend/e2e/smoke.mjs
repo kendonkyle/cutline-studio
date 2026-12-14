@@ -523,6 +523,25 @@ try {
   check(false, `presets: ${e.message.split("\n")[0]}`);
 }
 
+// Text stencil: drawn in the browser, one black-and-white sheet, letter centres bridged
+try {
+  await page.getByRole("button", { name: "Text…", exact: true }).click();
+  await page.getByLabel("Stencil text").fill("ROAD");
+  await page.getByLabel("Font").selectOption("black");
+  const r = processResponse();
+  await page.getByRole("button", { name: "Create text stencil", exact: true }).click();
+  const json = await (await r).json();
+  check(json.layers.length === 2 && !json.layers[0].enabled && json.layers[1].enabled, "text: one sheet (base layer off)");
+  check(json.tone_cuts.length === 1 && Math.abs(json.tone_cuts[0] - 0.5) < 1e-6, "text: threshold at mid-grey");
+  const l = json.layers[1];
+  check(l.islands_found >= 4 && l.islands_bridged === l.islands_found, `text: the centres of R, O, A, D are bridged (${l.islands_bridged}/${l.islands_found})`);
+  check((await page.locator(".meta .filename").innerText()) === "ROAD.png", "text: named after the text");
+  await page.waitForTimeout(300);
+  await shot("12-text");
+} catch (e) {
+  check(false, `text: ${e.message.split("\n")[0]}`);
+}
+
 check(errors.length === 0, `no page errors${errors.length ? ": " + errors.join(" | ") : ""}`);
 await browser.close();
 console.log(failures.length ? `\n${failures.length} FAILURE(S)` : "\nALL CHECKS PASSED");
