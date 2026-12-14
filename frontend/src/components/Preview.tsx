@@ -1,11 +1,13 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent } from "react";
 import { originalImageUrl } from "../api";
-import { straightenedSize } from "../adjust";
+import { adjustedSize, sourceToSheet, straightenedSize } from "../adjust";
+import { KEEP_COLOR, REMOVE_COLOR } from "./Controls";
+import { StrokeLayer } from "./StrokeLayer";
 import { CompareDivider, useSplitClip } from "./CompareSplit";
 import { CropEditor } from "./CropEditor";
 import { registrationMarksD } from "../geometry";
 import type { PageLayout } from "../printLayout";
-import type { Adjust, LoadedImage, ProcessResult } from "../types";
+import type { Adjust, LoadedImage, ProcessResult, Stroke } from "../types";
 
 export type Tab =
   | { kind: "composite" }
@@ -41,6 +43,15 @@ interface PreviewProps {
   cropping: boolean;
   onCrop: (crop: Adjust["crop"]) => void;
   onCroppingDone: () => void;
+  /** Background marks on the Original tab. */
+  marking: boolean;
+  markTool: "keep" | "remove";
+  brushMm: number;
+  strokes: Stroke[];
+  onMark: (s: Stroke) => void;
+  /** Sheet geometry for the marking view (known before processing finishes). */
+  widthMm: number;
+  marginMm: number;
 }
 
 interface View {
@@ -52,7 +63,7 @@ const IDENTITY: View = { scale: 1, tx: 0, ty: 0 };
 
 export function Preview(props: PreviewProps) {
   const { tab, onTab, image, result, colors, enabled, substrate, busy, lastMs, uploading, onOpenFile, pages, touchup,
-    adjust, cropping, onCrop, onCroppingDone } = props;
+    adjust, cropping, onCrop, onCroppingDone, marking, markTool, brushMm, strokes, onMark, widthMm, marginMm } = props;
   const [view, setView] = useState<View>(IDENTITY);
   const [dragOver, setDragOver] = useState(false);
   const viewportRef = useRef<HTMLDivElement>(null);
@@ -85,7 +96,8 @@ export function Preview(props: PreviewProps) {
 
   const onPointerDown = useCallback(
     (e: React.PointerEvent) => {
-      if (e.button !== 0) return;
+      if (e.button !== 0 && e.button !== 1) return; // left or middle drag pans
+      if (e.button === 1) e.preventDefault();
       (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
       panRef.current = { x: e.clientX, y: e.clientY, tx: view.tx, ty: view.ty, id: e.pointerId };
     },
@@ -150,6 +162,21 @@ export function Preview(props: PreviewProps) {
     content = (
       <CropEditor url={originalImageUrl(image.image_id, { ...adjust, crop: null }, true)} width={sw} height={sh}
         crop={adjust.crop} onCrop={onCrop} />
+    );
+  } else if (tab.kind === "original" && marking) {
+    const [aw, ah] = adjustedSize(image.width_px, image.height_px, adjust);
+    const M = marginMm, IW = widthMm, IH = (widthMm * ah) / aw;
+    const toSheet = sourceToSheet(image.width_px, image.height_px, adjust, M, IW, IH);
+    content = (
+      <svg className="sheet mark-editor" viewBox={`${M} ${M} ${IW} ${IH}`} preserveAspectRatio="xMidYMid meet"
+        xmlns="http://www.w3.org/2000/svg" data-view="marks">
+        <image href={originalImageUrl(image.image_id, adjust)} x={M} y={M} width={IW} height={IH} preserveAspectRatio="none" />
+        {result?.background_d && (
+          <path d={result.background_d} className="bg-removed" fillRule="evenodd" vectorEffect="non-scaling-stroke" />
+        )}
+        <StrokeLayer id="bg-marks-clip" toSheet={toSheet} strokes={strokes} colors={{ keep: KEEP_COLOR, remove: REMOVE_COLOR }}
+          area={{ x: M, y: M, w: IW, h: IH }} kind={markTool} brushMm={brushMm} onStroke={onMark} />
+      </svg>
     );
   } else if (tab.kind === "original") {
     content = <img className="original" src={originalImageUrl(image.image_id, adjust)} alt={image.name} draggable={false} />;
@@ -286,8 +313,10 @@ export function Preview(props: PreviewProps) {
               </span>
             )}
             <span>
-              {Math.round(view.scale * 100)}% · {comparing ? "drag the divider to compare, " : ""}wheel to zoom, drag to
-              pan, double-click to fit
+              {Math.round(view.scale * 100)}% ·{" "}
+              {marking && tab.kind === "original"
+                ? "drag to paint, middle-drag or drag outside the picture to pan, wheel to zoom"
+                : `${comparing ? "drag the divider to compare, " : ""}wheel to zoom, drag to pan, double-click to fit`}
             </span>
           </div>
         )}

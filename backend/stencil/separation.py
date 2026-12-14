@@ -79,19 +79,25 @@ def separate(
     num_layers: int,
     tone_cuts: list[float] | None,
     blur_px: float,
+    keep: np.ndarray | None = None,
 ) -> Separation:
+    """`keep` (background removed): tone cuts, k-means colours and layer colours come from the
+    kept pixels only, so the background does not skew them; every pixel still gets a class."""
     n = int(num_layers)
+    if keep is not None and not keep.any():
+        keep = None
     if mode == "graphic":
-        classes = _separate_graphic(_blur(img, blur_px), n)
+        classes = _separate_graphic(_blur(img, blur_px), n, keep)
         cuts: list[float] = []
     else:
         lum = cv2.cvtColor(img, cv2.COLOR_RGB2GRAY).astype(np.float32) / 255.0
         lum = _blur(lum, blur_px)
-        cuts = _resolve_cuts(lum, n, tone_cuts)
+        cuts = _resolve_cuts(lum if keep is None else lum[keep], n, tone_cuts)
         # class = number of cuts > L  (brightest -> 0, darkest -> n-1)
         below = np.searchsorted(np.asarray(cuts, np.float32), lum, side="right")
         classes = (len(cuts) - below).astype(np.uint8)
-    return Separation(classes=classes, colors=_class_colors(img, classes, n), tone_cuts=cuts)
+    return Separation(classes=classes, colors=_class_colors(img, classes, n, keep),
+                      tone_cuts=cuts)
 
 
 def layer_masks(classes: np.ndarray, num_layers: int) -> list[np.ndarray]:
@@ -138,14 +144,15 @@ def _resolve_cuts(lum: np.ndarray, n: int, provided: list[float] | None) -> list
     return [float(c) for c in cuts]
 
 
-def _separate_graphic(img: np.ndarray, n: int) -> np.ndarray:
+def _separate_graphic(img: np.ndarray, n: int, keep: np.ndarray | None = None) -> np.ndarray:
     lab = cv2.cvtColor(img, cv2.COLOR_RGB2Lab).reshape(-1, 3).astype(np.float32)
-    total = lab.shape[0]
+    pool = lab if keep is None else lab[keep.ravel()]
+    total = pool.shape[0]
     if total > _KMEANS_MAX_SAMPLES:
         idx = np.random.default_rng(0).choice(total, _KMEANS_MAX_SAMPLES, replace=False)
-        sample = lab[idx]
+        sample = pool[idx]
     else:
-        sample = lab
+        sample = pool
 
     # 8-bit Lab values pack losslessly into one int; if there are <= n distinct
     # colours, use them directly (k-means can't produce n distinct clusters anyway).
@@ -164,10 +171,13 @@ def _separate_graphic(img: np.ndarray, n: int) -> np.ndarray:
     return d.argmin(1).astype(np.uint8).reshape(img.shape[:2])
 
 
-def _class_colors(img: np.ndarray, classes: np.ndarray, n: int) -> list[str]:
+def _class_colors(img: np.ndarray, classes: np.ndarray, n: int,
+                  keep: np.ndarray | None = None) -> list[str]:
     flat = classes.ravel()
-    counts = np.bincount(flat, minlength=n)[:n]
     rgb = img.reshape(-1, 3)
+    if keep is not None:
+        flat, rgb = flat[keep.ravel()], rgb[keep.ravel()]
+    counts = np.bincount(flat, minlength=n)[:n]
     sums = np.stack([np.bincount(flat, weights=rgb[:, c], minlength=n)[:n] for c in range(3)], 1)
     colors = []
     for k in range(n):

@@ -165,6 +165,60 @@ try {
   check(false, `photo adjustments: ${e.message.split("\n")[0]}`);
 }
 
+// Background removal: keep / remove strokes on the Original tab, undo / redo, fill, clear
+try {
+  const plainLayer1 = result.layers[0].cut_area_mm2;
+  await page.getByRole("button", { name: "Mark background…", exact: true }).click();
+  const editor = page.locator("svg.mark-editor");
+  await editor.waitFor();
+  const box = await editor.locator("image").boundingBox();
+  const stroke = async (pts) => {
+    const r = processResponse();
+    await page.mouse.move(box.x + box.width * pts[0][0], box.y + box.height * pts[0][1]);
+    await page.mouse.down();
+    for (const [u, v] of pts.slice(1)) await page.mouse.move(box.x + box.width * u, box.y + box.height * v, { steps: 6 });
+    await page.mouse.up();
+    return (await r).json();
+  };
+  let json = await stroke([[0.35, 0.5], [0.65, 0.5]]);
+  check(json.background_status === "need_both", "a keep stroke alone removes nothing yet");
+  check((await page.locator(".bg-status").getAttribute("data-status")) === "need_both", "status asks for the other kind");
+  await page.getByRole("radio", { name: "Remove", exact: true }).click();
+  json = await stroke([[0.03, 0.05], [0.97, 0.05], [0.97, 0.2]]);
+  check(json.background_status === "removed" && json.background_pct > 3, `background removed (${json.background_pct} %)`);
+  check(json.layers[0].cut_area_mm2 < plainLayer1 * 0.99, "layer 1 no longer paints the removed area");
+  await page.waitForTimeout(300);
+  check((await editor.locator(".bg-removed").count()) === 1, "the removed area is tinted");
+  check((await editor.locator("path[data-kind]").count()) === 2, "both strokes are shown");
+  await shot("04e-background-marks");
+  let r = processResponse();
+  await page.getByRole("button", { name: "Undo", exact: true }).click();
+  json = await (await r).json();
+  check(json.background_status === "need_both", "Undo takes the remove stroke back");
+  r = processResponse();
+  await page.keyboard.press(process.platform === "darwin" ? "Meta+Shift+z" : "Control+Shift+z");
+  json = await (await r).json();
+  check(json.background_status === "removed", "Redo (keyboard) puts it back");
+  const removedLayer1 = json.layers[0].cut_area_mm2;
+  r = processResponse();
+  await page.getByRole("radio", { name: "Layer 1 colour", exact: true }).click();
+  json = await (await r).json();
+  check(json.layers[0].cut_area_mm2 > removedLayer1 * 1.02, "Layer 1 colour paints the background with layer 1");
+  await page.getByRole("tab", { name: "Composite", exact: true }).click();
+  await page.waitForTimeout(300);
+  await shot("04f-background-composite");
+  r = processResponse();
+  await page.getByRole("radio", { name: "Unpainted", exact: true }).click();
+  await r;
+  r = processResponse();
+  await page.getByRole("button", { name: "Clear marks", exact: true }).click();
+  json = await (await r).json();
+  check(json.background_status === "off" && Math.abs(json.layers[0].cut_area_mm2 - plainLayer1) < 1, "Clear marks restores the picture");
+  result = json;
+} catch (e) {
+  check(false, `background: ${e.message.split("\n")[0]}`);
+}
+
 // Sliders: each change must trigger a new process call and return 200
 async function setSlider(label, value) {
   const r = processResponse();

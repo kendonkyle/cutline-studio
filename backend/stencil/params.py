@@ -34,6 +34,31 @@ class Adjust(BaseModel):
                 self.contrast, self.gamma)
 
 
+class Stroke(BaseModel):
+    """A brush stroke in source-photo pixels (before any adjustment), so it stays on the same
+    part of the picture whatever the crop, turn or detail."""
+
+    kind: Literal["keep", "remove", "cut", "card"]
+    r: float = Field(gt=0, le=20000)  # brush radius, source px
+    pts: list[tuple[float, float]] = Field(min_length=1, max_length=5000)
+
+
+class Background(BaseModel):
+    """Background removal from marks: `keep` strokes on the subject, `remove` strokes on the
+    background (later strokes win where they overlap)."""
+
+    strokes: list[Stroke] = Field(default_factory=list, max_length=1000)
+    # card: no layer paints the background; base: layer 1 paints it, the others leave it
+    fill: Literal["card", "base"] = "card"
+
+    @field_validator("strokes")
+    @classmethod
+    def _marks_only(cls, v):
+        if any(s.kind not in ("keep", "remove") for s in v):
+            raise ValueError("background strokes are keep or remove")
+        return v
+
+
 class Params(BaseModel):
     width_mm: float = Field(250, ge=20, le=1500)
     margin_mm: float = Field(15, ge=5, le=50)
@@ -59,6 +84,7 @@ class Params(BaseModel):
     touchup_sheets: bool = True
     preview_max_px: int = Field(1500, ge=200, le=4000)
     adjust: Adjust = Field(default_factory=Adjust)
+    background: Background = Field(default_factory=Background)
 
 
 class PrintOptions(BaseModel):

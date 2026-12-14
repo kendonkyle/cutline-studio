@@ -9,9 +9,11 @@ import { planPages, sheetTiles } from "../printLayout";
 import { PRESETS, matchingPreset, presetParams } from "./presets";
 import {
   DEFAULT_ADJUST,
+  DEFAULT_BACKGROUND,
   DEFAULT_PARAMS,
   DEFAULT_PRINT,
   type Adjust,
+  type Stroke,
   type LoadedImage,
   type Params,
   type PrintOptions,
@@ -19,6 +21,14 @@ import {
 } from "../types";
 
 const DEBOUNCE_MS = 250;
+const MAX_UNDO = 100;
+
+/** The part of the params that undo / redo restores. */
+interface Snap {
+  bgStrokes: Stroke[];
+}
+const snapOf = (p: Params): Snap => ({ bgStrokes: p.background.strokes });
+const restore = (p: Params, s: Snap): Params => ({ ...p, background: { ...p.background, strokes: s.bgStrokes } });
 const PRINT_KEY = "stencil.print";
 const EXPORT_KEY = "stencil.export";
 
@@ -81,6 +91,15 @@ export default function StencilApp() {
   const [sheetFormat, setSheetFormat] = useState<SheetFormat>(() => loadExport().format);
   const [dpi, setDpi] = useState(() => loadExport().dpi);
   const [cropping, setCropping] = useState(false);
+  const [marking, setMarking] = useState(false);
+  const [markTool, setMarkTool] = useState<"keep" | "remove">("keep");
+  const [brushMm, setBrushMm] = useState(4);
+  /**
+   * Undo / redo over hand-drawn strokes (background marks). Settings have their own controls and
+   * are not part of it.
+   */
+  const histRef = useRef<{ past: Snap[]; future: Snap[] }>({ past: [], future: [] });
+  const [, setHistVersion] = useState(0);
   /** Adjustments for the photo previews, settled for a moment so slider drags don't flood the server. */
   const [photoAdjust, setPhotoAdjust] = useState<Adjust>(DEFAULT_ADJUST);
   useEffect(() => {
@@ -200,9 +219,47 @@ export default function StencilApp() {
     setParams((p) => ({ ...p, ...patch }));
   }, []);
 
+  /** Change strokes as one undo step. */
+  const editStrokes = useCallback((fn: (p: Params) => Params) => {
+    const prev = paramsRef.current;
+    histRef.current = { past: [...histRef.current.past, snapOf(prev)].slice(-MAX_UNDO), future: [] };
+    setHistVersion((v) => v + 1);
+    setParams((p) => fn(p));
+  }, []);
+  const undo = useCallback(() => {
+    const h = histRef.current;
+    if (!h.past.length) return;
+    const snap = h.past[h.past.length - 1];
+    histRef.current = { past: h.past.slice(0, -1), future: [snapOf(paramsRef.current), ...h.future] };
+    setHistVersion((v) => v + 1);
+    setParams((p) => restore(p, snap));
+  }, []);
+  const redo = useCallback(() => {
+    const h = histRef.current;
+    if (!h.future.length) return;
+    const snap = h.future[0];
+    histRef.current = { past: [...h.past, snapOf(paramsRef.current)], future: h.future.slice(1) };
+    setHistVersion((v) => v + 1);
+    setParams((p) => restore(p, snap));
+  }, []);
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (!(e.metaKey || e.ctrlKey) || e.altKey) return;
+      const t = e.target as HTMLElement | null;
+      if (t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.isContentEditable)) return;
+      const k = e.key.toLowerCase();
+      if (k === "z" && !e.shiftKey) undo();
+      else if ((k === "z" && e.shiftKey) || k === "y") redo();
+      else return;
+      e.preventDefault();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [undo, redo]);
+
   const onReset = useCallback(() => {
-    // the photo adjustments belong to the picture: "Reset photo" clears them
-    setParams((p) => ({ ...DEFAULT_PARAMS, adjust: p.adjust }));
+    // the photo adjustments and marks belong to the picture: they have their own resets
+    setParams((p) => ({ ...DEFAULT_PARAMS, adjust: p.adjust, background: p.background }));
     setColorOverrides([]);
     setEnabledOverrides([]);
   }, []);
@@ -232,9 +289,14 @@ export default function StencilApp() {
       setLastMs(null);
       setColorOverrides([]);
       setEnabledOverrides([]);
-      setParams((p) => ({ ...p, tone_cuts: null, layers_inverted: null, adjust: DEFAULT_ADJUST }));
+      setParams((p) => ({
+        ...p, tone_cuts: null, layers_inverted: null, adjust: DEFAULT_ADJUST, background: DEFAULT_BACKGROUND,
+      }));
       setPhotoAdjust(DEFAULT_ADJUST);
       setCropping(false);
+      setMarking(false);
+      histRef.current = { past: [], future: [] };
+      setHistVersion((v) => v + 1);
       setImage({ ...up, name: file.name });
       setTab((t) => (t.kind === "original" || t.kind === "compare" ? t : { kind: "composite" }));
       setError(null);
@@ -307,13 +369,38 @@ export default function StencilApp() {
           cropping={cropping}
           onCropping={(on) => {
             setCropping(on);
-            if (on) setTab({ kind: "original" });
+            if (on) {
+              setMarking(false);
+              setTab({ kind: "original" });
+            }
+          }}
+          marks={{
+            marking,
+            onMarking: (on) => {
+              setMarking(on);
+              if (on) {
+                setCropping(false);
+                setTab({ kind: "original" });
+              }
+            },
+            tool: markTool,
+            onTool: setMarkTool,
+            brushMm,
+            onBrushMm: setBrushMm,
+            canUndo: histRef.current.past.length > 0,
+            canRedo: histRef.current.future.length > 0,
+            onUndo: undo,
+            onRedo: redo,
+            onClear: () => editStrokes((p) => ({ ...p, background: { ...p.background, strokes: [] } })),
           }} />
         <Preview
           tab={tab}
           onTab={(t) => {
             setTab(t);
-            if (t.kind !== "original") setCropping(false);
+            if (t.kind !== "original") {
+              setCropping(false);
+              setMarking(false);
+            }
           }}
           image={image}
           result={result}
@@ -330,6 +417,13 @@ export default function StencilApp() {
           cropping={cropping}
           onCrop={(crop) => onChange({ adjust: { ...paramsRef.current.adjust, crop } })}
           onCroppingDone={() => setCropping(false)}
+          marking={marking}
+          markTool={markTool}
+          brushMm={brushMm}
+          strokes={params.background.strokes}
+          onMark={(st) => editStrokes((p) => ({ ...p, background: { ...p.background, strokes: [...p.background.strokes, st] } }))}
+          widthMm={params.width_mm}
+          marginMm={params.margin_mm}
         />
         <div className="rightcol">
           <LayerList

@@ -3,6 +3,24 @@ import { adjustedSize, isDefaultAdjust, mirror, turn } from "../adjust";
 import { PRESETS } from "../stencil/presets";
 import { DEFAULT_ADJUST, type Adjust, type LoadedImage, type Params, type ProcessResult } from "../types";
 
+/** Background marks tool state (StencilApp). */
+export interface MarkTools {
+  marking: boolean;
+  onMarking: (on: boolean) => void;
+  tool: "keep" | "remove";
+  onTool: (t: "keep" | "remove") => void;
+  brushMm: number;
+  onBrushMm: (mm: number) => void;
+  canUndo: boolean;
+  canRedo: boolean;
+  onUndo: () => void;
+  onRedo: () => void;
+  onClear: () => void;
+}
+
+export const KEEP_COLOR = "#16a34a";
+export const REMOVE_COLOR = "#e5262b";
+
 interface SliderProps {
   label: string;
   value: number;
@@ -97,10 +115,11 @@ interface ControlsProps {
   /** Crop editor showing on the Original tab. */
   cropping: boolean;
   onCropping: (on: boolean) => void;
+  marks: MarkTools;
 }
 
 export function Controls({
-  params, image, result, onChange, onReset, onOpenFile, activePreset, onPreset, cropping, onCropping,
+  params, image, result, onChange, onReset, onOpenFile, activePreset, onPreset, cropping, onCropping, marks,
 }: ControlsProps) {
   const p = params;
   const adj = p.adjust;
@@ -196,6 +215,57 @@ export function Controls({
             onClick={() => { onCropping(false); onChange({ adjust: DEFAULT_ADJUST }); }}>
             Reset photo
           </button>
+        </Group>
+
+        <Group title="Background">
+          <div className="button-row">
+            <button disabled={!image} className={marks.marking ? "active" : ""} aria-pressed={marks.marking}
+              onClick={() => marks.onMarking(!marks.marking)}
+              title="Paint on the Original tab: green on what to keep, red on what to remove">
+              {marks.marking ? "Done marking" : "Mark background…"}
+            </button>
+          </div>
+          <div className="segmented" role="radiogroup" aria-label="Brush">
+            {(["keep", "remove"] as const).map((t) => (
+              <button key={t} role="radio" aria-checked={marks.tool === t} className={marks.tool === t ? "active" : ""}
+                onClick={() => {
+                  marks.onTool(t);
+                  if (!marks.marking && image) marks.onMarking(true);
+                }}>
+                <i className="dot" style={{ background: t === "keep" ? KEEP_COLOR : REMOVE_COLOR }} />
+                {t === "keep" ? "Keep" : "Remove"}
+              </button>
+            ))}
+          </div>
+          <Slider label="Brush" unit="mm" value={marks.brushMm} min={0.5} max={30} step={0.5}
+            hint="Brush radius on the sheet" onChange={marks.onBrushMm} />
+          <div className="button-row">
+            <button disabled={!marks.canUndo} onClick={marks.onUndo} title="Undo (Ctrl/⌘ Z)">Undo</button>
+            <button disabled={!marks.canRedo} onClick={marks.onRedo} title="Redo (Shift Ctrl/⌘ Z)">Redo</button>
+            <button disabled={p.background.strokes.length === 0} onClick={marks.onClear}>Clear marks</button>
+          </div>
+          <div className="field">
+            <label>Removed background</label>
+            <div className="segmented" role="radiogroup" aria-label="Removed background">
+              {(["card", "base"] as const).map((f) => (
+                <button key={f} role="radio" aria-checked={p.background.fill === f}
+                  className={p.background.fill === f ? "active" : ""}
+                  title={f === "card" ? "No layer paints it: the surface shows" : "Layer 1 paints it; the other layers leave it"}
+                  onClick={() => onChange({ background: { ...p.background, fill: f } })}>
+                  {f === "card" ? "Unpainted" : "Layer 1 colour"}
+                </button>
+              ))}
+            </div>
+          </div>
+          <p className="hint bg-status" data-status={result?.background_status ?? "off"}>
+            {!p.background.strokes.length
+              ? "Paint a stroke on the subject (Keep) and one on the background (Remove)."
+              : result?.background_status === "removed"
+                ? `Removed ${result.background_pct.toFixed(0)} % of the picture. Add strokes where it went wrong.`
+                : result?.background_status === "need_both"
+                  ? "Now mark the other kind too: nothing is removed until both are marked."
+                  : "Working…"}
+          </p>
         </Group>
 
         <Group title="Start from">

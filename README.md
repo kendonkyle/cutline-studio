@@ -47,6 +47,14 @@ For frontend development with hot reload: run `./run.sh` in one terminal and
   photo, the width stays what you set and the height follows the crop. Turning or mirroring
   keeps your crop on the same part of the picture. *Reset photo* undoes all of it; *Reset to
   defaults* and presets leave it alone, and opening another image clears it.
+- **Background** removal: *Mark background…* opens the Original tab for painting. Paint a
+  stroke on the subject with *Keep* (green) and one on what to drop with *Remove* (red); the
+  removed area is tinted red. Add strokes where it went wrong (later strokes win), *Undo* /
+  *Redo* (Ctrl/⌘ Z, Shift Ctrl/⌘ Z) or *Clear marks*; drag outside the picture or with the middle
+  button to pan while painting. It uses the Cut File Maker's watershed + grabCut. The removed
+  background is *Unpainted* (card on every layer, so the surface shows) or *Layer 1 colour* (only
+  the base layer paints it). Tone cuts and layer colours then come from the subject alone. Marks
+  are stored in the photo's own pixels, so they stay put when you crop or turn.
 - **Start from** a preset, then fine-tune. Presets keep the width, margin, detail, substrate and
   touch-up setting, and stay highlighted until you change something:
   - *Single sheet* — one black-and-white stencil: two tones with the light base layer off (the

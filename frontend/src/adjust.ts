@@ -77,3 +77,52 @@ export function clampCrop(c: Crop): Crop | null {
   if (out[3] > 1 - out[1]) out[3] = r(1 - out[1]);
   return out[0] === 0 && out[1] === 0 && out[2] === 1 && out[3] === 1 ? null : out;
 }
+
+/** 2D affine in SVG order: x' = a·x + c·y + e, y' = b·x + d·y + f. */
+export type Mat = [number, number, number, number, number, number];
+
+const IDENT: Mat = [1, 0, 0, 1, 0, 0];
+/** m2 ∘ m1 (apply m1 first). */
+export function compose(m2: Mat, m1: Mat): Mat {
+  const [a2, b2, c2, d2, e2, f2] = m2;
+  const [a1, b1, c1, d1, e1, f1] = m1;
+  return [
+    a2 * a1 + c2 * b1, b2 * a1 + d2 * b1,
+    a2 * c1 + c2 * d1, b2 * c1 + d2 * d1,
+    a2 * e1 + c2 * f1 + e2, b2 * e1 + d2 * f1 + f2,
+  ];
+}
+export function invert(m: Mat): Mat {
+  const [a, b, c, d, e, f] = m;
+  const det = a * d - b * c;
+  return [d / det, -b / det, -c / det, a / det, (c * f - d * e) / det, (b * e - a * f) / det];
+}
+export const apply = (m: Mat, x: number, y: number): [number, number] => [m[0] * x + m[2] * y + m[4], m[1] * x + m[3] * y + m[5]];
+/** Length scale of a similarity. */
+export const matScale = (m: Mat) => Math.sqrt(Math.abs(m[0] * m[3] - m[1] * m[2]));
+const T = (x: number, y: number): Mat => [1, 0, 0, 1, x, y];
+const S = (x: number, y: number): Mat => [x, 0, 0, y, 0, 0];
+
+/**
+ * Source-photo px → fractions [0, 1]² of the adjusted picture: the same map the server uses
+ * (backend/stencil/adjust.py plan_geometry), without its pixel rounding.
+ */
+export function sourceToUnit(w: number, h: number, a: Adjust): Mat {
+  const k = (a.rotate / 90) % 4;
+  let m: Mat = k === 1 ? [0, 1, -1, 0, h, 0] : k === 2 ? [-1, 0, 0, -1, w, h] : k === 3 ? [0, -1, 1, 0, 0, w] : IDENT;
+  const [w1, h1] = k % 2 ? [h, w] : [w, h];
+  if (a.mirror) m = compose([-1, 0, 0, 1, w1, 0], m);
+  const [wr, hr] = inscribed(w1, h1, a.straighten);
+  if (a.straighten) {
+    const t = (a.straighten * Math.PI) / 180;
+    const rot: Mat = [Math.cos(t), Math.sin(t), -Math.sin(t), Math.cos(t), 0, 0];
+    m = compose(T(wr / 2, hr / 2), compose(rot, compose(T(-w1 / 2, -h1 / 2), m)));
+  }
+  const [cx, cy, cw, ch] = a.crop ?? [0, 0, 1, 1];
+  return compose(S(1 / (cw * wr), 1 / (ch * hr)), compose(T(-cx * wr, -cy * hr), m));
+}
+
+/** Source-photo px → sheet mm, for an image area `iw` × `ih` mm at (margin, margin). */
+export function sourceToSheet(w: number, h: number, a: Adjust, margin: number, iw: number, ih: number): Mat {
+  return compose([iw, 0, 0, ih, margin, margin], sourceToUnit(w, h, a));
+}

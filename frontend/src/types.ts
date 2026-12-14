@@ -26,6 +26,23 @@ export const DEFAULT_ADJUST: Adjust = {
   gamma: 1,
 };
 
+/** Mirrors backend/stencil/params.py `Stroke`: a brush stroke in source-photo pixels. */
+export interface Stroke {
+  kind: "keep" | "remove" | "cut" | "card";
+  /** Brush radius, source px. */
+  r: number;
+  pts: [number, number][];
+}
+
+/** Mirrors `Background`: keep / remove marks; later strokes win. */
+export interface Background {
+  strokes: Stroke[];
+  /** card: no layer paints the removed background; base: layer 1 paints it. */
+  fill: "card" | "base";
+}
+
+export const DEFAULT_BACKGROUND: Background = { strokes: [], fill: "card" };
+
 /** Mirrors backend/stencil/params.py `Params`. All lengths in mm. */
 export interface Params {
   width_mm: number;
@@ -51,6 +68,7 @@ export interface Params {
   /** Processing resolution (long side, px) — used for both preview and export. */
   preview_max_px: number;
   adjust: Adjust;
+  background: Background;
 }
 
 export const DEFAULT_PARAMS: Params = {
@@ -75,6 +93,7 @@ export const DEFAULT_PARAMS: Params = {
   touchup_sheets: true,
   preview_max_px: 1500,
   adjust: DEFAULT_ADJUST,
+  background: DEFAULT_BACKGROUND,
 };
 
 /** Mirrors pipeline.LayerResult. All `_d` strings are SVG path data in sheet mm coords. */
@@ -108,6 +127,12 @@ export interface ProcessResult {
   layers: LayerResult[];
   warnings: string[];
   timing_ms: Record<string, number>;
+  /** off (no marks), need_both (only one kind marked) or removed. */
+  background_status: "off" | "need_both" | "removed";
+  /** Share of the picture removed, %. */
+  background_pct: number;
+  /** Outline of the removed area, sheet mm. */
+  background_d: string;
 }
 
 export interface UploadResult {

@@ -2,7 +2,8 @@
 
 Stages and the params each depends on:
   resize     max_px, adjust (turn, mirror, straighten, crop, then brightness / contrast / gamma)
-  separate   + mode, num_layers, tone_cuts (photo only), pre_blur_mm, width_mm (blur in px)
+  background + background strokes (keep / remove marks -> keep mask; none without both kinds)
+  separate   + background fill, mode, num_layers, tone_cuts (photo only), pre_blur_mm, width_mm (blur in px)
   cleanup    + smooth_mm, min_cut_mm, min_wall_mm, speck_mm2          (per layer, independent)
   bridges    + bridge_mm, bridges_per_island, bridge_hide_bias, enabled flags of layers 2..N
              (chain, darkest -> lightest; only enabled darker layers hide bridges)
@@ -24,14 +25,17 @@ from typing import Callable
 import cv2
 import numpy as np
 
-from .adjust import adjust_image
+from cutfile.bgremove import MARK_BG, MARK_FG, MARK_NONE, compute_mask
+
+from .adjust import Geometry, adjust_image
 from .bridges import BridgeResult, add_bridges
 from .cleanup import cleanup_mask
 from .export import build_layer_svg, build_zip, registration_marks_d
 from .formats import Sheet, build_combined_svg, build_dxf, build_png
-from .params import MAT_SIZES_MM, Adjust, Params, PrintOptions
+from .params import MAT_SIZES_MM, Adjust, Background, Params, PrintOptions
 from .printpdf import PrintSheet, build_print_pdf
 from .separation import Separation, layer_masks, separate
+from .strokes import draw_strokes, strokes_key
 from .trace import trace_mask
 
 _CACHE_SIZE = 4
@@ -42,6 +46,8 @@ _VISIBLE_MIN_MM = 0.5
 # leaves along a bridge), clipped to the area the layer was meant to paint.
 TOUCHUP_GROW_MM = 0.75
 _POOL = ThreadPoolExecutor(max_workers=8, thread_name_prefix="stencil")
+NEED_BOTH_WARNING = ("Background: mark some of what to keep (green) and some of what to remove "
+                     "(red) — nothing is removed until both are marked.")
 IDENTICAL_WARNING = ("Layers {a} and {b} are identical — the image has fewer distinct tones "
                      "than layers. Try fewer layers.")
 
@@ -84,6 +90,10 @@ class ProcessResult:
     layers: list[LayerResult]
     warnings: list[str]
     timing_ms: dict[str, float]
+    # background removal: "off" (no marks), "need_both" (only one kind marked) or "removed"
+    background_status: str = "off"
+    background_pct: float = 0.0  # share of the picture removed
+    background_d: str = ""  # outline of the removed area, sheet mm
 
 
 @dataclass
@@ -122,6 +132,8 @@ class Pipeline:
         self.img = np.ascontiguousarray(img)
         self._lock = threading.Lock()
         self._resize = _LRU()
+        self._bg = _LRU()
+        self._bg_trace = _LRU()
         self._sep = _LRU()
         self._clean = _LRU()
         self._bridge = _LRU()
@@ -130,26 +142,46 @@ class Pipeline:
         self._photo = _LRU()
         self._photo_lock = threading.Lock()
         # number of times each heavy stage actually ran (for tests / diagnostics)
-        self.stage_calls = {"resize": 0, "separate": 0, "cleanup": 0, "bridges": 0, "trace": 0}
+        self.stage_calls = {"resize": 0, "background": 0, "separate": 0, "cleanup": 0,
+                            "bridges": 0, "trace": 0}
 
     # ------------------------------------------------------------------ stages
-    def _stage_resize(self, max_px: int, adj: Adjust) -> np.ndarray:
+    def _stage_resize(self, max_px: int, adj: Adjust) -> tuple[np.ndarray, Geometry]:
         key = (max_px, adj.key())
         hit = self._resize.get(key)
         if hit is None:
             self.stage_calls["resize"] += 1
-            hit = self._resize.put(key, adjust_image(self.img, adj, max_px)[0])
+            hit = self._resize.put(key, adjust_image(self.img, adj, max_px))
         return hit
 
-    def _stage_separate(self, key, work: np.ndarray, p: Params, cuts, ppm: float) -> Separation:
+    def _stage_background(self, key, work: np.ndarray, g: Geometry,
+                          bg: Background) -> tuple[np.ndarray | None, str]:
+        """(keep mask or None, status) from the marks, at the processing resolution."""
+        if not bg.strokes:
+            return None, "off"
+        hit = self._bg.get(key)
+        if hit is None:
+            self.stage_calls["background"] += 1
+            marks = np.full(work.shape[:2], MARK_NONE, np.uint8)
+            draw_strokes(marks, bg.strokes, g, {"keep": MARK_FG, "remove": MARK_BG})
+            keep = compute_mask(work, marks)
+            hit = self._bg.put(key, (keep, "need_both" if keep is None else "removed"))
+        return hit
+
+    def _stage_separate(self, key, work: np.ndarray, p: Params, cuts, ppm: float,
+                        keep: np.ndarray | None) -> Separation:
         hit = self._sep.get(key)
         if hit is None:
             self.stage_calls["separate"] += 1
-            hit = self._sep.put(key, separate(work, p.mode, p.num_layers, cuts, p.pre_blur_mm * ppm))
+            sep = separate(work, p.mode, p.num_layers, cuts, p.pre_blur_mm * ppm, keep)
+            if keep is not None and p.background.fill == "base":
+                sep.classes = sep.classes.copy()
+                sep.classes[~keep] = 0  # only the base layer (class >= 0) paints the background
+            hit = self._sep.put(key, sep)
         return hit
 
     def _stage_cleanup(self, key, sep: Separation, p: Params, ppm: float,
-                       inverted: list[bool]) -> list[np.ndarray]:
+                       inverted: list[bool], keep: np.ndarray | None) -> list[np.ndarray]:
         hit = self._clean.get(key)
         if hit is None:
             self.stage_calls["cleanup"] += 1
@@ -157,6 +189,10 @@ class Pipeline:
             # inverted layer: cut the image area outside the tone region instead; cleanup
             # then applies min-cut / min-wall to the new holes and card correctly
             masks = [~m if inv else m for m, inv in zip(masks, inverted)]
+            if keep is not None:
+                # removed background stays card (fill "base": except on the base layer)
+                base = p.background.fill == "base"
+                masks = [m if (base and k == 0) else (m & keep) for k, m in enumerate(masks)]
             hit = list(_POOL.map(
                 lambda m: cleanup_mask(m, ppm, p.smooth_mm, p.min_cut_mm, p.min_wall_mm,
                                        p.speck_mm2),
@@ -246,7 +282,7 @@ class Pipeline:
             timing[name] = round((time.perf_counter() - t0) * 1000, 2)
             return v
 
-        work = timed("resize", self._stage_resize, max_px, p.adjust)
+        work, geom = timed("resize", self._stage_resize, max_px, p.adjust)
         h, w = work.shape[:2]
         ppm = w / p.width_mm
         n = p.num_layers
@@ -254,7 +290,11 @@ class Pipeline:
         cuts = None
         if p.mode == "photo" and p.tone_cuts is not None and len(p.tone_cuts) == n - 1:
             cuts = tuple(float(c) for c in p.tone_cuts)
-        k_sep = (max_px, p.adjust.key(), p.mode, n, cuts, p.pre_blur_mm, p.width_mm)
+        k_bg = (max_px, p.adjust.key(), strokes_key(p.background.strokes))
+        keep, bg_status = timed("background", self._stage_background, k_bg, work, geom,
+                                p.background)
+        k_sep = k_bg + (p.background.fill if keep is not None else "", p.mode, n, cuts,
+                        p.pre_blur_mm, p.width_mm)
         enabled = p.layers_enabled if p.layers_enabled and len(p.layers_enabled) == n else [True] * n
         enabled = [bool(e) for e in enabled]
         inverted = p.layers_inverted if p.layers_inverted and len(p.layers_inverted) == n else [False] * n
@@ -267,8 +307,8 @@ class Pipeline:
         k_trace = k_bridge + (p.curve_smoothness, p.margin_mm)
 
         sep = timed("separate", self._stage_separate, k_sep, work, p,
-                    list(cuts) if cuts else None, ppm)
-        cleaned = timed("cleanup", self._stage_cleanup, k_clean, sep, p, ppm, inverted)
+                    list(cuts) if cuts else None, ppm, keep)
+        cleaned = timed("cleanup", self._stage_cleanup, k_clean, sep, p, ppm, inverted, keep)
         bridged = timed("bridges", self._stage_bridges, k_bridge, cleaned, p, ppm, enabled)
         traced = timed("trace", self._stage_trace, k_trace, cleaned, bridged, p, ppm)
 
@@ -280,6 +320,16 @@ class Pipeline:
         sheet_h = image_h_mm + 2 * p.margin_mm
 
         warnings: list[str] = []
+        bg_d, bg_pct = "", 0.0
+        if keep is not None:
+            k_bgt = k_bg + (p.curve_smoothness, p.margin_mm, p.width_mm)
+            bg_d = self._bg_trace.get(k_bgt)
+            if bg_d is None:
+                bg_d = self._bg_trace.put(k_bgt, trace_mask(~keep, ppm, p.curve_smoothness,
+                                                            (p.margin_mm, p.margin_mm)))
+            bg_pct = round(100.0 * float((~keep).mean()), 1)
+        elif bg_status == "need_both":
+            warnings.append(NEED_BOTH_WARNING)
         if not _fits_mat(sheet_w, sheet_h):
             warnings.append(
                 f"Sheet {sheet_w:.0f}×{sheet_h:.0f} mm does not fit a ScanNCut mat "
@@ -323,6 +373,7 @@ class Pipeline:
             sheet_w_mm=sheet_w, sheet_h_mm=sheet_h, px_per_mm=ppm,
             tone_cuts=[float(c) for c in sep.tone_cuts], auto_colors=list(sep.colors),
             layers=layers, warnings=warnings, timing_ms=timing,
+            background_status=bg_status, background_pct=bg_pct, background_d=bg_d,
         )
 
     def _sheets(self, res: ProcessResult, params: Params, index: int | None = None,
