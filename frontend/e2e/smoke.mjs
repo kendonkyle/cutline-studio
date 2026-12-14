@@ -96,6 +96,75 @@ try {
   check(false, `compare: ${e.message.split("\n")[0]}`);
 }
 
+// Photo adjustments: turn, crop, tones, mirror, reset
+try {
+  const h0 = result.image_h_mm;
+  const w0 = result.image_w_mm;
+  let r = processResponse();
+  await page.getByRole("button", { name: "Rotate right", exact: true }).click();
+  let json = await (await r).json();
+  check(Math.abs(json.image_h_mm - (w0 * w0) / h0) < 2, `rotate right turns the sheet (${h0.toFixed(0)} → ${json.image_h_mm.toFixed(0)} mm high)`);
+  r = processResponse();
+  await page.getByRole("button", { name: "Rotate left", exact: true }).click();
+  json = await (await r).json();
+  check(Math.abs(json.image_h_mm - h0) < 0.5, "rotate left turns it back");
+
+  await page.getByRole("button", { name: "Crop…", exact: true }).click();
+  const editor = page.locator("svg.crop-editor");
+  await editor.waitFor();
+  check((await page.getByRole("tab", { name: "Original", exact: true }).getAttribute("aria-selected")) === "true",
+    "Crop… opens the Original tab");
+  const box = await editor.locator("image").boundingBox();
+  const corner = await editor.locator("[data-handle='4']").boundingBox();
+  r = processResponse();
+  await page.mouse.move(corner.x + corner.width / 2, corner.y + corner.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(box.x + box.width * 0.6, box.y + box.height * 0.5, { steps: 8 });
+  await page.mouse.up();
+  json = await (await r).json();
+  const crop = (await editor.getAttribute("data-crop")).split(" ").map(Number);
+  check(Math.abs(crop[2] - 0.6) < 0.02 && Math.abs(crop[3] - 0.5) < 0.02, `dragging the corner crops (${crop.join(", ")})`);
+  const want = (w0 * 0.5 * h0) / (0.6 * w0);
+  check(Math.abs(json.image_h_mm - want) < 2, `cropped sheet keeps the width, height follows (${json.image_h_mm.toFixed(0)} mm, want ${want.toFixed(0)})`);
+  await shot("04c-crop-editor");
+  // drag inside the frame moves it
+  r = processResponse();
+  await page.mouse.move(box.x + box.width * 0.3, box.y + box.height * 0.25);
+  await page.mouse.down();
+  await page.mouse.move(box.x + box.width * 0.5, box.y + box.height * 0.5, { steps: 6 });
+  await page.mouse.up();
+  await r;
+  const moved = (await editor.getAttribute("data-crop")).split(" ").map(Number);
+  check(Math.abs(moved[0] - 0.2) < 0.02 && Math.abs(moved[2] - crop[2]) < 0.001, `dragging inside moves the frame (x ${moved[0]})`);
+  await page.getByRole("button", { name: "Done", exact: true }).click();
+  const img = page.locator("img.original");
+  await img.waitFor();
+  check((await img.getAttribute("src")).includes("adjust="), "Original tab shows the adjusted photo");
+  check(await img.evaluate((el) => el.complete && el.naturalWidth > 0 || new Promise((res) => { el.onload = () => res(el.naturalWidth > 0); el.onerror = () => res(false); })),
+    "adjusted photo loads");
+  const ratio = await img.evaluate((el) => el.naturalWidth / el.naturalHeight);
+  check(Math.abs(ratio - json.image_w_mm / json.image_h_mm) < 0.03, `photo aspect matches the sheet (${ratio.toFixed(3)})`);
+
+  r = processResponse();
+  await page.getByRole("slider", { name: "Contrast", exact: true }).fill("60");
+  json = await (await r).json();
+  check(json.layers.length > 0, "contrast reprocesses");
+  r = processResponse();
+  await page.getByRole("button", { name: "Mirror", exact: true }).click();
+  await r;
+  check((await page.getByRole("button", { name: "Mirror", exact: true }).getAttribute("aria-pressed")) === "true", "Mirror is on");
+  await page.getByRole("tab", { name: "Composite", exact: true }).click();
+  await page.waitForTimeout(300);
+  await shot("04d-adjusted-composite");
+  r = processResponse();
+  await page.getByRole("button", { name: "Reset photo", exact: true }).click();
+  json = await (await r).json();
+  check(Math.abs(json.image_h_mm - h0) < 0.5, "Reset photo restores the sheet");
+  result = json;
+} catch (e) {
+  check(false, `photo adjustments: ${e.message.split("\n")[0]}`);
+}
+
 // Sliders: each change must trigger a new process call and return 200
 async function setSlider(label, value) {
   const r = processResponse();

@@ -39,6 +39,14 @@ For frontend development with hot reload: run `./run.sh` in one terminal and
   forgiving of slight misalignment and lets bridges hide under later layers.
 - **Photo mode** splits by brightness into N tones (adjust the tone cut sliders, or *Auto* for
   equal areas). **Graphic mode** picks N colours (k-means) for flat artwork.
+- **Photo** adjustments come first, before anything is separated: *Left* / *Right* turn a quarter
+  turn, *Mirror* flips left to right, *Straighten* turns by a small angle (±45°, the corners are
+  cropped off so nothing is empty), *Crop…* opens a frame on the Original tab (drag it, its
+  handles, or draw a new one outside it), and *Brightness*, *Contrast* and *Gamma* change the
+  tones (try contrast when tones blend together). The Original and Compare tabs show the adjusted
+  photo, the width stays what you set and the height follows the crop. Turning or mirroring
+  keeps your crop on the same part of the picture. *Reset photo* undoes all of it; *Reset to
+  defaults* and presets leave it alone, and opening another image clears it.
 - **Start from** a preset, then fine-tune. Presets keep the width, margin, detail, substrate and
   touch-up setting, and stay highlighted until you change something:
   - *Single sheet* — one black-and-white stencil: two tones with the light base layer off (the
@@ -48,7 +56,7 @@ For frontend development with hot reload: run `./run.sh` in one terminal and
   - *Logo / graphic* — graphic mode, three colours, sharper corners.
 - **Preview tabs**: *Composite* (the finished piece), one tab per layer (card, cuts and bridges),
   *Compare* (the composite over your photo with a divider you drag, or move with the arrow keys,
-  to wipe between them; the picture pans and zooms under it) and *Original*.
+  to wipe between them; the picture pans and zooms under it) and *Original* (the adjusted photo).
 - All cleanup values are in **mm / mm²** at the output size you set:
 
 | Control | What it does | Default |

@@ -1,3 +1,31 @@
+/** Mirrors backend/stencil/params.py `Adjust`: photo adjustments before separation. */
+export interface Adjust {
+  /** Clockwise quarter turns. */
+  rotate: 0 | 90 | 180 | 270;
+  /** Left-right, after turning. */
+  mirror: boolean;
+  /** Degrees clockwise, -45..45; the corners are cropped off. */
+  straighten: number;
+  /** x, y, w, h as fractions of the straightened picture; null = all of it. */
+  crop: [number, number, number, number] | null;
+  /** -1..1 */
+  brightness: number;
+  /** -1..1 */
+  contrast: number;
+  /** 0.2..5, 1 = neutral; above 1 brightens the mid-tones. */
+  gamma: number;
+}
+
+export const DEFAULT_ADJUST: Adjust = {
+  rotate: 0,
+  mirror: false,
+  straighten: 0,
+  crop: null,
+  brightness: 0,
+  contrast: 0,
+  gamma: 1,
+};
+
 /** Mirrors backend/stencil/params.py `Params`. All lengths in mm. */
 export interface Params {
   width_mm: number;
@@ -22,6 +50,7 @@ export interface Params {
   touchup_sheets: boolean;
   /** Processing resolution (long side, px) — used for both preview and export. */
   preview_max_px: number;
+  adjust: Adjust;
 }
 
 export const DEFAULT_PARAMS: Params = {
@@ -45,6 +74,7 @@ export const DEFAULT_PARAMS: Params = {
   layers_inverted: null,
   touchup_sheets: true,
   preview_max_px: 1500,
+  adjust: DEFAULT_ADJUST,
 };
 
 /** Mirrors pipeline.LayerResult. All `_d` strings are SVG path data in sheet mm coords. */

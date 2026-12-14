@@ -8,8 +8,10 @@ import { Warnings } from "../components/Warnings";
 import { planPages, sheetTiles } from "../printLayout";
 import { PRESETS, matchingPreset, presetParams } from "./presets";
 import {
+  DEFAULT_ADJUST,
   DEFAULT_PARAMS,
   DEFAULT_PRINT,
+  type Adjust,
   type LoadedImage,
   type Params,
   type PrintOptions,
@@ -78,6 +80,13 @@ export default function StencilApp() {
   const [showPages, setShowPages] = useState(() => loadPrint().showPages);
   const [sheetFormat, setSheetFormat] = useState<SheetFormat>(() => loadExport().format);
   const [dpi, setDpi] = useState(() => loadExport().dpi);
+  const [cropping, setCropping] = useState(false);
+  /** Adjustments for the photo previews, settled for a moment so slider drags don't flood the server. */
+  const [photoAdjust, setPhotoAdjust] = useState<Adjust>(DEFAULT_ADJUST);
+  useEffect(() => {
+    const t = window.setTimeout(() => setPhotoAdjust(params.adjust), 150);
+    return () => window.clearTimeout(t);
+  }, [params.adjust]);
 
   useEffect(() => {
     try {
@@ -192,7 +201,8 @@ export default function StencilApp() {
   }, []);
 
   const onReset = useCallback(() => {
-    setParams(DEFAULT_PARAMS);
+    // the photo adjustments belong to the picture: "Reset photo" clears them
+    setParams((p) => ({ ...DEFAULT_PARAMS, adjust: p.adjust }));
     setColorOverrides([]);
     setEnabledOverrides([]);
   }, []);
@@ -222,7 +232,9 @@ export default function StencilApp() {
       setLastMs(null);
       setColorOverrides([]);
       setEnabledOverrides([]);
-      setParams((p) => ({ ...p, tone_cuts: null, layers_inverted: null }));
+      setParams((p) => ({ ...p, tone_cuts: null, layers_inverted: null, adjust: DEFAULT_ADJUST }));
+      setPhotoAdjust(DEFAULT_ADJUST);
+      setCropping(false);
       setImage({ ...up, name: file.name });
       setTab((t) => (t.kind === "original" || t.kind === "compare" ? t : { kind: "composite" }));
       setError(null);
@@ -291,10 +303,18 @@ export default function StencilApp() {
       )}
       <div className="main">
         <Controls params={params} image={image} result={result} onChange={onChange} onReset={onReset} onOpenFile={onOpenFile}
-          activePreset={activePreset} onPreset={onPreset} />
+          activePreset={activePreset} onPreset={onPreset}
+          cropping={cropping}
+          onCropping={(on) => {
+            setCropping(on);
+            if (on) setTab({ kind: "original" });
+          }} />
         <Preview
           tab={tab}
-          onTab={setTab}
+          onTab={(t) => {
+            setTab(t);
+            if (t.kind !== "original") setCropping(false);
+          }}
           image={image}
           result={result}
           colors={colors}
@@ -306,6 +326,10 @@ export default function StencilApp() {
           onOpenFile={onOpenFile}
           pages={showPages ? pageLayout : null}
           touchup={params.touchup_sheets}
+          adjust={photoAdjust}
+          cropping={cropping}
+          onCrop={(crop) => onChange({ adjust: { ...paramsRef.current.adjust, crop } })}
+          onCroppingDone={() => setCropping(false)}
         />
         <div className="rightcol">
           <LayerList

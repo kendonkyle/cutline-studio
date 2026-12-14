@@ -14,16 +14,16 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import Response
 from fastapi.staticfiles import StaticFiles
 from PIL import Image
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, ValidationError
 
 from cutfile.api import configure as configure_cutfile
 from cutfile.api import router as cutfile_router
 from pbn.api import router as pbn_router
 
 from .export import build_zip
-from .params import Params, PrintOptions
+from .params import Adjust, Params, PrintOptions
 from .pipeline import NoTouchup, Pipeline, Superseded
-from .separation import TOO_LARGE, load_image, resize_max
+from .separation import TOO_LARGE, load_image
 
 MAX_IMAGES = 10
 MAX_UPLOAD_BYTES = 50 * 1024 * 1024
@@ -104,11 +104,19 @@ def upload_image(file: UploadFile = File(...)):
 
 
 @app.get("/api/image/{image_id}")
-def get_image(image_id: str):
+def get_image(image_id: str, adjust: str | None = None, full: bool = False):
+    """The photo (long side <= 1500 px), with `adjust` (Adjust as JSON) applied; `full` keeps
+    the whole straightened picture, ignoring the crop."""
     pipe = _get(image_id).pipe
+    try:
+        adj = Adjust.model_validate_json(adjust) if adjust else Adjust()
+    except ValidationError as e:
+        raise HTTPException(422, f"bad adjust: {e.errors()[0]['msg']}")
     buf = io.BytesIO()
-    Image.fromarray(resize_max(pipe.img, ORIGINAL_PREVIEW_PX)).save(buf, format="PNG")
-    return Response(buf.getvalue(), media_type="image/png")
+    Image.fromarray(pipe.photo(adj, ORIGINAL_PREVIEW_PX, full)).save(buf, format="PNG",
+                                                                     compress_level=1)
+    return Response(buf.getvalue(), media_type="image/png",
+                    headers={"Cache-Control": "private, max-age=3600"})
 
 
 # Sync endpoints run in FastAPI's threadpool, so waiting on a pipeline lock never blocks

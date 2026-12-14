@@ -1,9 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent } from "react";
 import { originalImageUrl } from "../api";
+import { straightenedSize } from "../adjust";
 import { CompareDivider, useSplitClip } from "./CompareSplit";
+import { CropEditor } from "./CropEditor";
 import { registrationMarksD } from "../geometry";
 import type { PageLayout } from "../printLayout";
-import type { LoadedImage, ProcessResult } from "../types";
+import type { Adjust, LoadedImage, ProcessResult } from "../types";
 
 export type Tab =
   | { kind: "composite" }
@@ -33,6 +35,12 @@ interface PreviewProps {
   pages: PageLayout | null;
   /** Touch-up sheets on: the composite shows their fills, layer views outline their holes. */
   touchup: boolean;
+  /** Photo adjustments for the Original and Compare tabs (debounced while dragging). */
+  adjust: Adjust;
+  /** Crop editor on the Original tab. */
+  cropping: boolean;
+  onCrop: (crop: Adjust["crop"]) => void;
+  onCroppingDone: () => void;
 }
 
 interface View {
@@ -43,7 +51,8 @@ interface View {
 const IDENTITY: View = { scale: 1, tx: 0, ty: 0 };
 
 export function Preview(props: PreviewProps) {
-  const { tab, onTab, image, result, colors, enabled, substrate, busy, lastMs, uploading, onOpenFile, pages, touchup } = props;
+  const { tab, onTab, image, result, colors, enabled, substrate, busy, lastMs, uploading, onOpenFile, pages, touchup,
+    adjust, cropping, onCrop, onCroppingDone } = props;
   const [view, setView] = useState<View>(IDENTITY);
   const [dragOver, setDragOver] = useState(false);
   const viewportRef = useRef<HTMLDivElement>(null);
@@ -136,8 +145,14 @@ export function Preview(props: PreviewProps) {
         <p className="muted">PNG or JPEG. The image is processed locally.</p>
       </div>
     );
+  } else if (tab.kind === "original" && cropping) {
+    const [sw, sh] = straightenedSize(image.width_px, image.height_px, adjust);
+    content = (
+      <CropEditor url={originalImageUrl(image.image_id, { ...adjust, crop: null }, true)} width={sw} height={sh}
+        crop={adjust.crop} onCrop={onCrop} />
+    );
   } else if (tab.kind === "original") {
-    content = <img className="original" src={originalImageUrl(image.image_id)} alt={image.name} draggable={false} />;
+    content = <img className="original" src={originalImageUrl(image.image_id, adjust)} alt={image.name} draggable={false} />;
   } else if (!result) {
     content = <div className="empty muted">{uploading ? "Uploading…" : "Processing…"}</div>;
   } else if (tab.kind === "compare") {
@@ -147,7 +162,7 @@ export function Preview(props: PreviewProps) {
         <svg className="sheet" viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="xMidYMid meet" xmlns="http://www.w3.org/2000/svg"
           data-view="original">
           <rect x={0} y={0} width={W} height={H} fill={substrate} />
-          <image href={originalImageUrl(image.image_id)} x={M} y={M} width={IW} height={IH} preserveAspectRatio="none" />
+          <image href={originalImageUrl(image.image_id, adjust)} x={M} y={M} width={IW} height={IH} preserveAspectRatio="none" />
           <rect x={0} y={0} width={W} height={H} fill="none" className="sheet-outline" vectorEffect="non-scaling-stroke" />
         </svg>
         <svg ref={compareTopRef} className="sheet compare-top" viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="xMidYMid meet"
@@ -242,6 +257,17 @@ export function Preview(props: PreviewProps) {
         >
           {content}
         </div>
+        {cropping && tab.kind === "original" && image && (
+          <div className="crop-bar" onPointerDown={(e) => e.stopPropagation()}>
+            <span>Drag the frame or its handles; drag outside it to draw a new one.</span>
+            <button className="small" disabled={adjust.crop === null} onClick={() => onCrop(null)}>
+              Reset
+            </button>
+            <button className="small primary" onClick={onCroppingDone}>
+              Done
+            </button>
+          </div>
+        )}
         {comparing && (
           <CompareDivider split={split} onSplit={setSplit} viewportRef={viewportRef}
             label="Stencil / original divider" leftLabel="Stencil" rightLabel="Original" />

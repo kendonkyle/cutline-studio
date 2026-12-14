@@ -1,7 +1,7 @@
 """Params -> full result (traced layers, warnings), with per-stage caching.
 
 Stages and the params each depends on:
-  resize     max_px
+  resize     max_px, adjust (turn, mirror, straighten, crop, then brightness / contrast / gamma)
   separate   + mode, num_layers, tone_cuts (photo only), pre_blur_mm, width_mm (blur in px)
   cleanup    + smooth_mm, min_cut_mm, min_wall_mm, speck_mm2          (per layer, independent)
   bridges    + bridge_mm, bridges_per_island, bridge_hide_bias, enabled flags of layers 2..N
@@ -24,13 +24,14 @@ from typing import Callable
 import cv2
 import numpy as np
 
+from .adjust import adjust_image
 from .bridges import BridgeResult, add_bridges
 from .cleanup import cleanup_mask
 from .export import build_layer_svg, build_zip, registration_marks_d
 from .formats import Sheet, build_combined_svg, build_dxf, build_png
-from .params import MAT_SIZES_MM, Params, PrintOptions
+from .params import MAT_SIZES_MM, Adjust, Params, PrintOptions
 from .printpdf import PrintSheet, build_print_pdf
-from .separation import Separation, layer_masks, resize_max, separate
+from .separation import Separation, layer_masks, separate
 from .trace import trace_mask
 
 _CACHE_SIZE = 4
@@ -125,16 +126,19 @@ class Pipeline:
         self._clean = _LRU()
         self._bridge = _LRU()
         self._trace = _LRU()
+        # adjusted photos for the Original / Compare tabs, separate from processing
+        self._photo = _LRU()
+        self._photo_lock = threading.Lock()
         # number of times each heavy stage actually ran (for tests / diagnostics)
         self.stage_calls = {"resize": 0, "separate": 0, "cleanup": 0, "bridges": 0, "trace": 0}
 
     # ------------------------------------------------------------------ stages
-    def _stage_resize(self, max_px: int) -> np.ndarray:
-        key = (max_px,)
+    def _stage_resize(self, max_px: int, adj: Adjust) -> np.ndarray:
+        key = (max_px, adj.key())
         hit = self._resize.get(key)
         if hit is None:
             self.stage_calls["resize"] += 1
-            hit = self._resize.put(key, resize_max(self.img, max_px))
+            hit = self._resize.put(key, adjust_image(self.img, adj, max_px)[0])
         return hit
 
     def _stage_separate(self, key, work: np.ndarray, p: Params, cuts, ppm: float) -> Separation:
@@ -212,6 +216,16 @@ class Pipeline:
         return hit
 
     # ------------------------------------------------------------------ public
+    def photo(self, adj: Adjust, max_px: int, full: bool = False) -> np.ndarray:
+        """The adjusted photo (as processing sees it, at most max_px); `full` keeps the whole
+        straightened picture (to edit the crop)."""
+        key = (max_px, adj.key(), full)
+        with self._photo_lock:
+            hit = self._photo.get(key)
+            if hit is None:
+                hit = self._photo.put(key, adjust_image(self.img, adj, max_px, full)[0])
+            return hit
+
     def process(self, params: Params,
                 should_run: Callable[[], bool] | None = None) -> ProcessResult:
         """Full result at params.preview_max_px. `should_run` is checked once the pipeline
@@ -232,7 +246,7 @@ class Pipeline:
             timing[name] = round((time.perf_counter() - t0) * 1000, 2)
             return v
 
-        work = timed("resize", self._stage_resize, max_px)
+        work = timed("resize", self._stage_resize, max_px, p.adjust)
         h, w = work.shape[:2]
         ppm = w / p.width_mm
         n = p.num_layers
@@ -240,7 +254,7 @@ class Pipeline:
         cuts = None
         if p.mode == "photo" and p.tone_cuts is not None and len(p.tone_cuts) == n - 1:
             cuts = tuple(float(c) for c in p.tone_cuts)
-        k_sep = (max_px, p.mode, n, cuts, p.pre_blur_mm, p.width_mm)
+        k_sep = (max_px, p.adjust.key(), p.mode, n, cuts, p.pre_blur_mm, p.width_mm)
         enabled = p.layers_enabled if p.layers_enabled and len(p.layers_enabled) == n else [True] * n
         enabled = [bool(e) for e in enabled]
         inverted = p.layers_inverted if p.layers_inverted and len(p.layers_inverted) == n else [False] * n

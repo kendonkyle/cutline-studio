@@ -1,9 +1,37 @@
 """Processing parameters shared by the API and the pipeline. All lengths in mm."""
 from typing import Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 MAT_SIZES_MM: list[tuple[float, float]] = [(305, 305), (305, 610)]
+
+
+class Adjust(BaseModel):
+    """Photo adjustments applied before separation (stencil/adjust.py)."""
+
+    rotate: Literal[0, 90, 180, 270] = 0  # clockwise quarter turns
+    mirror: bool = False  # left-right, after turning
+    straighten: float = Field(0.0, ge=-45, le=45)  # degrees clockwise; crops off the corners
+    # x, y, w, h as fractions of the straightened picture; None = all of it
+    crop: tuple[float, float, float, float] | None = None
+    brightness: float = Field(0.0, ge=-1, le=1)
+    contrast: float = Field(0.0, ge=-1, le=1)
+    gamma: float = Field(1.0, ge=0.2, le=5)
+
+    @field_validator("crop")
+    @classmethod
+    def _crop_inside(cls, v):
+        if v is None:
+            return v
+        x, y, w, h = v
+        eps = 1e-6
+        if w < 0.01 or h < 0.01 or x < -eps or y < -eps or x + w > 1 + eps or y + h > 1 + eps:
+            raise ValueError("crop must be inside the picture and at least 1% wide and high")
+        return (max(0.0, x), max(0.0, y), min(w, 1.0 - max(0.0, x)), min(h, 1.0 - max(0.0, y)))
+
+    def key(self) -> tuple:
+        return (self.rotate, self.mirror, self.straighten, self.crop, self.brightness,
+                self.contrast, self.gamma)
 
 
 class Params(BaseModel):
@@ -30,6 +58,7 @@ class Params(BaseModel):
     # right after that layer to fill the gaps (export and warnings only; no reprocessing)
     touchup_sheets: bool = True
     preview_max_px: int = Field(1500, ge=200, le=4000)
+    adjust: Adjust = Field(default_factory=Adjust)
 
 
 class PrintOptions(BaseModel):

@@ -1,4 +1,4 @@
-import type { Params, PrintOptions, ProcessResult, UploadResult } from "./types";
+import { DEFAULT_ADJUST, type Adjust, type Params, type PrintOptions, type ProcessResult, type UploadResult } from "./types";
 
 export class ApiError extends Error {
   constructor(message: string, public status: number) {
@@ -39,8 +39,17 @@ export async function uploadImage(file: File): Promise<UploadResult> {
   return res.json();
 }
 
-export function originalImageUrl(imageId: string): string {
-  return `/api/image/${encodeURIComponent(imageId)}`;
+/**
+ * The photo as processing sees it (long side <= 1500 px), with `adjust` applied; `full` keeps the
+ * whole straightened picture, ignoring the crop (for editing it).
+ */
+export function originalImageUrl(imageId: string, adjust?: Adjust, full = false): string {
+  const base = `/api/image/${encodeURIComponent(imageId)}`;
+  const q = new URLSearchParams();
+  if (adjust && JSON.stringify(adjust) !== JSON.stringify(DEFAULT_ADJUST)) q.set("adjust", JSON.stringify(adjust));
+  if (full) q.set("full", "true");
+  const qs = q.toString();
+  return qs ? `${base}?${qs}` : base;
 }
 
 export async function processImage(

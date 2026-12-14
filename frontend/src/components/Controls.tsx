@@ -1,6 +1,7 @@
 import { useEffect, useState, type ReactNode } from "react";
+import { adjustedSize, isDefaultAdjust, mirror, turn } from "../adjust";
 import { PRESETS } from "../stencil/presets";
-import type { LoadedImage, Params, ProcessResult } from "../types";
+import { DEFAULT_ADJUST, type Adjust, type LoadedImage, type Params, type ProcessResult } from "../types";
 
 interface SliderProps {
   label: string;
@@ -93,10 +94,17 @@ interface ControlsProps {
   /** Id of the preset the current settings match, or null. */
   activePreset: string | null;
   onPreset: (id: string) => void;
+  /** Crop editor showing on the Original tab. */
+  cropping: boolean;
+  onCropping: (on: boolean) => void;
 }
 
-export function Controls({ params, image, result, onChange, onReset, onOpenFile, activePreset, onPreset }: ControlsProps) {
+export function Controls({
+  params, image, result, onChange, onReset, onOpenFile, activePreset, onPreset, cropping, onCropping,
+}: ControlsProps) {
   const p = params;
+  const adj = p.adjust;
+  const setAdjust = (patch: Partial<Adjust>) => onChange({ adjust: { ...adj, ...patch } });
   const nCuts = p.num_layers - 1;
   const resultCuts = result && result.tone_cuts.length === nCuts ? result.tone_cuts : null;
   const cuts = p.tone_cuts && p.tone_cuts.length === nCuts ? p.tone_cuts : resultCuts ?? evenCuts(p.num_layers);
@@ -109,7 +117,8 @@ export function Controls({ params, image, result, onChange, onReset, onOpenFile,
     onChange({ tone_cuts: next });
   };
 
-  const heightMm = image ? (p.width_mm * image.height_px) / image.width_px : null;
+  const [aw, ah] = image ? adjustedSize(image.width_px, image.height_px, adj) : [1, 1];
+  const heightMm = image ? (p.width_mm * ah) / aw : null;
 
   return (
     <aside className="sidebar">
@@ -148,6 +157,45 @@ export function Controls({ params, image, result, onChange, onReset, onOpenFile,
               {(p.width_mm + 2 * p.margin_mm).toFixed(0)} × {(heightMm + 2 * p.margin_mm).toFixed(0)} mm
             </div>
           )}
+        </Group>
+
+        <Group title="Photo">
+          <div className="button-row" role="group" aria-label="Turn and mirror">
+            <button disabled={!image} onClick={() => onChange({ adjust: turn(adj, -1) })} aria-label="Rotate left"
+              title="Turn a quarter turn anticlockwise">
+              ↺ Left
+            </button>
+            <button disabled={!image} onClick={() => onChange({ adjust: turn(adj, 1) })} aria-label="Rotate right"
+              title="Turn a quarter turn clockwise">
+              ↻ Right
+            </button>
+            <button disabled={!image} className={adj.mirror ? "active" : ""} aria-pressed={adj.mirror}
+              onClick={() => onChange({ adjust: mirror(adj) })} title="Flip left to right">
+              Mirror
+            </button>
+          </div>
+          <Slider label="Straighten" unit="°" value={adj.straighten} min={-45} max={45} step={0.1}
+            hint="Turn by a small angle (clockwise positive); the corners are cropped off"
+            onChange={(v) => setAdjust({ straighten: v })} />
+          <div className="button-row">
+            <button disabled={!image} className={cropping ? "active" : ""} aria-pressed={cropping}
+              onClick={() => onCropping(!cropping)} title="Drag the frame on the Original tab to crop">
+              {cropping ? "Done cropping" : "Crop…"}
+            </button>
+            <button disabled={adj.crop === null} onClick={() => setAdjust({ crop: null })}>
+              Reset crop
+            </button>
+          </div>
+          <Slider label="Brightness" unit="%" value={Math.round(adj.brightness * 100)} min={-100} max={100} step={1}
+            decimals={0} onChange={(v) => setAdjust({ brightness: v / 100 })} />
+          <Slider label="Contrast" unit="%" value={Math.round(adj.contrast * 100)} min={-100} max={100} step={1}
+            decimals={0} onChange={(v) => setAdjust({ contrast: v / 100 })} />
+          <Slider label="Gamma" value={adj.gamma} min={0.2} max={3} step={0.05} decimals={2}
+            hint="Above 1 brightens the mid-tones, below 1 darkens them" onChange={(v) => setAdjust({ gamma: v })} />
+          <button className="small" disabled={isDefaultAdjust(adj)}
+            onClick={() => { onCropping(false); onChange({ adjust: DEFAULT_ADJUST }); }}>
+            Reset photo
+          </button>
         </Group>
 
         <Group title="Start from">
