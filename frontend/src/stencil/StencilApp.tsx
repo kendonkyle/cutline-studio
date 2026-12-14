@@ -6,6 +6,7 @@ import { Preview, type Tab } from "../components/Preview";
 import { PrintPanel } from "../components/PrintPanel";
 import { Warnings } from "../components/Warnings";
 import { planPages, sheetTiles } from "../printLayout";
+import { PRESETS, matchingPreset, presetParams } from "./presets";
 import {
   DEFAULT_PARAMS,
   DEFAULT_PRINT,
@@ -173,6 +174,15 @@ export default function StencilApp() {
     setEnabledOverrides([]);
   }, []);
 
+  const onPreset = useCallback((id: string) => {
+    const preset = PRESETS.find((pr) => pr.id === id);
+    if (!preset) return;
+    setParams((p) => presetParams(preset, p));
+    setEnabledOverrides(preset.enabled ? [...preset.enabled] : []);
+    setColorOverrides(preset.colors ? [...preset.colors] : []);
+  }, []);
+  const activePreset = matchingPreset(params, enabledOverrides, colorOverrides)?.id ?? null;
+
   const onOpenFile = useCallback(async (file: File) => {
     if (!file.type.startsWith("image/") && !/\.(png|jpe?g|webp|bmp|tiff?)$/i.test(file.name)) {
       setError(`“${file.name}” doesn't look like an image.`);
@@ -191,7 +201,7 @@ export default function StencilApp() {
       setEnabledOverrides([]);
       setParams((p) => ({ ...p, tone_cuts: null, layers_inverted: null }));
       setImage({ ...up, name: file.name });
-      setTab((t) => (t.kind === "original" ? t : { kind: "composite" }));
+      setTab((t) => (t.kind === "original" || t.kind === "compare" ? t : { kind: "composite" }));
       setError(null);
     } catch (err) {
       setError(`Upload failed: ${err instanceof Error ? err.message : String(err)}`);
@@ -252,7 +262,8 @@ export default function StencilApp() {
         </div>
       )}
       <div className="main">
-        <Controls params={params} image={image} result={result} onChange={onChange} onReset={onReset} onOpenFile={onOpenFile} />
+        <Controls params={params} image={image} result={result} onChange={onChange} onReset={onReset} onOpenFile={onOpenFile}
+          activePreset={activePreset} onPreset={onPreset} />
         <Preview
           tab={tab}
           onTab={setTab}

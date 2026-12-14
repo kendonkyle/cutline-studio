@@ -115,6 +115,9 @@ button:focus-visible, input:focus-visible, summary:focus-visible { outline: 2px 
 input[type="range"] { width: 100%; accent-color: var(--accent); margin: 2px 0; }
 input[type="color"] { width: 36px; height: 24px; padding: 0; border: 1px solid var(--border); border-radius: 4px; background: none; cursor: pointer; }
 .field { display: flex; flex-direction: column; gap: 4px; }
+.preset-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+.preset-grid button { padding: 6px 4px; font-size: 13px; }
+.preset-grid button.active { background: var(--accent); color: var(--accent-text); border-color: var(--accent); }
 .segmented { display: flex; border: 1px solid var(--border); border-radius: 6px; overflow: hidden; }
 .segmented button { flex: 1; border: none; border-radius: 0; background: var(--panel-2); }
 .segmented button.active { background: var(--accent); color: var(--accent-text); }
@@ -152,6 +155,24 @@ input[type="color"] { width: 36px; height: 24px; padding: 0; border: 1px solid v
 .empty-icon { font-size: 48px; color: var(--muted); }
 .viewport-hint { position: absolute; left: 8px; right: 8px; bottom: 8px; display: flex; justify-content: space-between; gap: 12px; flex-wrap: wrap; pointer-events: none; font-size: 11px; color: var(--muted); }
 .viewport-hint > span { background: var(--panel); border: 1px solid var(--border); border-radius: 4px; padding: 2px 6px; opacity: 0.92; }
+/* Before/after compare (components/CompareSplit.tsx): top copy clipped at a divider the user drags. */
+.compare-stack { position: relative; width: 100%; height: 100%; }
+.compare-stack > svg.sheet { position: absolute; inset: 0; }
+.compare-stack > svg.compare-top { filter: none; pointer-events: none; }
+.compare-split { position: absolute; top: 0; bottom: 0; width: 0; z-index: 2; cursor: ew-resize; touch-action: none; outline: none; }
+.compare-split::before { content: ""; position: absolute; top: 0; bottom: 0; left: -12px; width: 24px; } /* wider grab area */
+.compare-split::after { content: ""; position: absolute; top: 0; bottom: 0; left: -1px; width: 2px; background: #fff; box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.35), 0 0 6px rgba(0, 0, 0, 0.3); }
+.compare-split-knob {
+  position: absolute; top: 50%; left: 0; transform: translate(-50%, -50%); z-index: 1;
+  width: 36px; height: 36px; border-radius: 50%; background: #fff; color: #333; border: 1px solid rgba(0, 0, 0, 0.25);
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.35); display: flex; align-items: center; justify-content: center;
+  font-size: 16px; font-weight: 700; letter-spacing: 2px; user-select: none;
+}
+.compare-split:focus-visible .compare-split-knob { outline: 2px solid var(--accent); outline-offset: 2px; }
+.compare-label { position: absolute; top: 8px; z-index: 1; pointer-events: none; font-size: 11px; font-weight: 600; background: var(--panel); border: 1px solid var(--border); border-radius: 4px; padding: 2px 6px; opacity: 0.92; }
+.compare-label.left { left: 8px; }
+.compare-label.right { right: 8px; }
+
 .legend { display: inline-flex; align-items: center; gap: 4px; }
 .legend i { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-left: 6px; border: 1px solid rgba(127, 127, 127, 0.5); }
 

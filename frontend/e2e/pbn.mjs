@@ -124,8 +124,8 @@ await step("tabs", async () => {
 await step("compare slider", async () => {
   await tab("Compare").click();
   await page.waitForTimeout(200);
-  const top = page.locator(".pbn-compare svg.pbn-compare-top");
-  check((await page.locator(".pbn-compare svg[data-view=template]").count()) === 1, "compare shows the template underneath");
+  const top = page.locator(".compare-stack svg.compare-top");
+  check((await page.locator(".compare-stack svg[data-view=template]").count()) === 1, "compare shows the template underneath");
   check((await top.locator("path[data-color]").count()) === result.palette.length, "compare shows the painted copy on top");
   const divider = page.getByRole("slider", { name: "Painted / template divider" });
   const vp = await page.locator(".viewport").boundingBox();
@@ -143,7 +143,7 @@ await step("compare slider", async () => {
   await shot("03b-compare");
 
   // Drag the divider to 25%: the clip follows and the picture does not pan.
-  const knob = await page.locator(".pbn-split-knob").boundingBox();
+  const knob = await page.locator(".compare-split-knob").boundingBox();
   const before = s.box.x;
   await page.mouse.move(knob.x + knob.width / 2, knob.y + knob.height / 2);
   await page.mouse.down();
@@ -274,7 +274,7 @@ await step("switching apps keeps the work", async () => {
   const before = (await previewNumbers()).length;
   await page.getByRole("link", { name: "Stencil Creator" }).click();
   await page.waitForTimeout(300);
-  check((await page.getByRole("tab").count()) === 2, "stencil app sees only its own tabs");
+  check((await page.getByRole("tab").count()) === 3, "stencil app sees only its own tabs (Composite, Compare, Original)");
   await page.getByRole("link", { name: "Paint by Numbers" }).click();
   await page.waitForTimeout(300);
   check((await previewNumbers()).length === before, "Paint by Numbers result is still there");

@@ -55,7 +55,9 @@ copy at a vertical divider. The divider is fixed to the viewport, not the pictur
 pans and zooms under it; the clip (`clip-path: inset(...)` on the top SVG) is measured from the
 two bounding boxes after layout and on resize, and written straight to the DOM so dragging does
 not re-render the SVGs. The divider is a `role="slider"`: pointer drag (which does not pan),
-arrow keys (Shift for bigger steps), Home/End, double-click to centre.
+arrow keys (Shift for bigger steps), Home/End, double-click to centre. The divider and the clip
+live in `frontend/src/components/CompareSplit.tsx`, shared with the Stencil Creator's Compare tab
+(stencil composite over the original photo).
 
 ## Defaults
 

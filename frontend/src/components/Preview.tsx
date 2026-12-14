@@ -1,10 +1,15 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent } from "react";
 import { originalImageUrl } from "../api";
+import { CompareDivider, useSplitClip } from "./CompareSplit";
 import { registrationMarksD } from "../geometry";
 import type { PageLayout } from "../printLayout";
 import type { LoadedImage, ProcessResult } from "../types";
 
-export type Tab = { kind: "composite" } | { kind: "layer"; index: number } | { kind: "original" };
+export type Tab =
+  | { kind: "composite" }
+  | { kind: "layer"; index: number }
+  | { kind: "compare" }
+  | { kind: "original" };
 
 const CARD = "#d9c7a7";
 const CUT = "#222222";
@@ -43,6 +48,9 @@ export function Preview(props: PreviewProps) {
   const [dragOver, setDragOver] = useState(false);
   const viewportRef = useRef<HTMLDivElement>(null);
   const panRef = useRef<{ x: number; y: number; tx: number; ty: number; id: number } | null>(null);
+  /** Compare tab: divider position as a fraction of the viewport width (stencil to its left). */
+  const [split, setSplit] = useState(0.5);
+  const compareTopRef = useRef<SVGSVGElement>(null);
 
   useEffect(() => setView(IDENTITY), [image?.image_id]);
 
@@ -97,6 +105,25 @@ export function Preview(props: PreviewProps) {
 
   const nLayers = result?.layers.length ?? 0;
   const layerTab = tab.kind === "layer" && tab.index < nLayers ? tab.index : null;
+  const comparing = tab.kind === "compare" && !!image && !!result;
+  useSplitClip(viewportRef, compareTopRef, comparing, split, [view, result, colors, enabled, substrate, touchup]);
+
+  /** The finished picture: substrate, then each enabled layer (and its touch-up fill). */
+  const composite = (r: ProcessResult) => (
+    <g>
+      <rect x={0} y={0} width={r.sheet_w_mm} height={r.sheet_h_mm} fill={substrate} />
+      {r.layers.map((l, i) =>
+        enabled[i] ? (
+          <g key={i}>
+            {l.paint_d && <path d={l.paint_d} fill={colors[i]} fillRule="evenodd" />}
+            {/* the touch-up is sprayed before the next layer, filling this layer's bridge gaps */}
+            {touchup && l.touchup_d && <path d={l.touchup_d} fill={colors[i]} fillRule="evenodd" data-touchup={i} />}
+          </g>
+        ) : null,
+      )}
+      <rect x={0} y={0} width={r.sheet_w_mm} height={r.sheet_h_mm} fill="none" className="sheet-outline" vectorEffect="non-scaling-stroke" />
+    </g>
+  );
 
   let content: React.ReactNode = null;
   if (!image) {
@@ -113,6 +140,22 @@ export function Preview(props: PreviewProps) {
     content = <img className="original" src={originalImageUrl(image.image_id)} alt={image.name} draggable={false} />;
   } else if (!result) {
     content = <div className="empty muted">{uploading ? "Uploading…" : "Processing…"}</div>;
+  } else if (tab.kind === "compare") {
+    const { sheet_w_mm: W, sheet_h_mm: H, margin_mm: M, image_w_mm: IW, image_h_mm: IH } = result;
+    content = (
+      <div className="compare-stack" data-view="compare">
+        <svg className="sheet" viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="xMidYMid meet" xmlns="http://www.w3.org/2000/svg"
+          data-view="original">
+          <rect x={0} y={0} width={W} height={H} fill={substrate} />
+          <image href={originalImageUrl(image.image_id)} x={M} y={M} width={IW} height={IH} preserveAspectRatio="none" />
+          <rect x={0} y={0} width={W} height={H} fill="none" className="sheet-outline" vectorEffect="non-scaling-stroke" />
+        </svg>
+        <svg ref={compareTopRef} className="sheet compare-top" viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="xMidYMid meet"
+          xmlns="http://www.w3.org/2000/svg" data-view="composite">
+          {composite(result)}
+        </svg>
+      </div>
+    );
   } else {
     const { sheet_w_mm: W, sheet_h_mm: H, margin_mm: M, image_w_mm: IW, image_h_mm: IH } = result;
     content = (
@@ -124,19 +167,7 @@ export function Preview(props: PreviewProps) {
         style={pages ? { overflow: "visible" } : undefined}
       >
         {layerTab === null ? (
-          <g>
-            <rect x={0} y={0} width={W} height={H} fill={substrate} />
-            {result.layers.map((l, i) =>
-              enabled[i] ? (
-                <g key={i}>
-                  {l.paint_d && <path d={l.paint_d} fill={colors[i]} fillRule="evenodd" />}
-                  {/* the touch-up is sprayed before the next layer, filling this layer's bridge gaps */}
-                  {touchup && l.touchup_d && <path d={l.touchup_d} fill={colors[i]} fillRule="evenodd" data-touchup={i} />}
-                </g>
-              ) : null,
-            )}
-            <rect x={0} y={0} width={W} height={H} fill="none" className="sheet-outline" vectorEffect="non-scaling-stroke" />
-          </g>
+          composite(result)
         ) : (
           <g>
             <rect x={0} y={0} width={W} height={H} fill={CARD} />
@@ -177,6 +208,10 @@ export function Preview(props: PreviewProps) {
             Layer {i + 1}
           </button>
         ))}
+        <button role="tab" aria-selected={tab.kind === "compare"} className={tab.kind === "compare" ? "active" : ""}
+          onClick={() => onTab({ kind: "compare" })}>
+          Compare
+        </button>
         <button role="tab" aria-selected={tab.kind === "original"} className={tab.kind === "original" ? "active" : ""}
           onClick={() => onTab({ kind: "original" })}>
           Original
@@ -207,6 +242,10 @@ export function Preview(props: PreviewProps) {
         >
           {content}
         </div>
+        {comparing && (
+          <CompareDivider split={split} onSplit={setSplit} viewportRef={viewportRef}
+            label="Stencil / original divider" leftLabel="Stencil" rightLabel="Original" />
+        )}
         {image && (
           <div className="viewport-hint">
             {layerTab !== null && (
@@ -220,7 +259,10 @@ export function Preview(props: PreviewProps) {
                 )}
               </span>
             )}
-            <span>{Math.round(view.scale * 100)}% · wheel to zoom, drag to pan, double-click to fit</span>
+            <span>
+              {Math.round(view.scale * 100)}% · {comparing ? "drag the divider to compare, " : ""}wheel to zoom, drag to
+              pan, double-click to fit
+            </span>
           </div>
         )}
       </div>

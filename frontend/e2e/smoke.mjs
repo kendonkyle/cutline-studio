@@ -43,7 +43,7 @@ await shot("01-composite");
 // Layer tabs
 const tabs = page.getByRole("tab");
 const tabCount = await tabs.count();
-check(tabCount === 6, `tabs: composite + 4 layers + original (got ${tabCount})`);
+check(tabCount === 7, `tabs: composite + 4 layers + compare + original (got ${tabCount})`);
 await tabs.nth(2).click();
 await page.waitForTimeout(200);
 await shot("02-layer2");
@@ -54,6 +54,47 @@ await tabs.last().click();
 await page.waitForTimeout(500);
 await shot("04-original");
 await tabs.first().click();
+
+// Compare: the stencil over the original, clipped at a divider fixed to the viewport
+try {
+  await page.getByRole("tab", { name: "Compare", exact: true }).click();
+  await page.waitForTimeout(300);
+  const top = page.locator(".compare-stack svg.compare-top");
+  check((await top.locator("path").count()) >= result.layers.length, "compare shows the stencil composite on top");
+  const loaded = await page.locator(".compare-stack svg[data-view=original] image").evaluate(
+    (img) => new Promise((res) => {
+      const probe = new Image();
+      probe.onload = () => res(probe.naturalWidth > 0);
+      probe.onerror = () => res(false);
+      probe.src = img.getAttribute("href");
+    }),
+  );
+  check(loaded, "compare shows the original photo underneath");
+  const divider = page.getByRole("slider", { name: "Stencil / original divider" });
+  const vp = await page.locator(".viewport").boundingBox();
+  const visibleRight = () =>
+    top.evaluate((el) => {
+      const r = el.getBoundingClientRect();
+      const m = /inset\(0(?:px)? ([\d.]+)%/.exec(el.style.clipPath);
+      return r.left + r.width * (1 - +m[1] / 100);
+    });
+  check(Math.abs((await visibleRight()) - (vp.x + vp.width / 2)) < 2, "stencil ends at the divider");
+  const knob = await page.locator(".compare-split-knob").boundingBox();
+  await page.mouse.move(knob.x + knob.width / 2, knob.y + knob.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(vp.x + vp.width * 0.3, knob.y + knob.height / 2, { steps: 6 });
+  await page.mouse.up();
+  await page.waitForTimeout(100);
+  check(Math.abs(+(await divider.getAttribute("aria-valuenow")) - 30) <= 1, "dragging moves the divider");
+  check(Math.abs((await visibleRight()) - (vp.x + vp.width * 0.3)) < 2, "stencil follows the divider");
+  await shot("04b-compare");
+  await divider.focus();
+  await page.keyboard.press("End");
+  check((await divider.getAttribute("aria-valuenow")) === "100", "End shows all stencil");
+  await tabs.first().click();
+} catch (e) {
+  check(false, `compare: ${e.message.split("\n")[0]}`);
+}
 
 // Sliders: each change must trigger a new process call and return 200
 async function setSlider(label, value) {
@@ -226,6 +267,37 @@ check(fs.statSync(zipPath).size > 1000, `zip downloaded: ${download.suggestedFil
 const zipNames = new Set(fs.readFileSync(zipPath).toString("latin1").match(/layer-\d+-[0-9a-f]+(?:-inv)?(?:-touchup)?\.svg/g) ?? []);
 const touchNames = [...zipNames].filter((n) => n.endsWith("-touchup.svg"));
 check(touchNames.length > 0, `zip includes touch-up sheets (${touchNames.join(", ")})`);
+
+// Presets: apply settings, highlight while they match, keep size
+try {
+  const preset = (name) => page.getByRole("button", { name, exact: true });
+  let r = processResponse();
+  await preset("Single sheet").click();
+  let json = await (await r).json();
+  check(json.layers.length === 2 && json.tone_cuts.length === 1, "Single sheet: two tones in photo mode");
+  check(!json.layers[0].enabled && json.layers[1].enabled, "Single sheet: the light base layer is off");
+  check((await page.getByRole("slider", { name: "Width", exact: true }).inputValue()) === "600", "presets keep the width");
+  await page.waitForTimeout(300);
+  check((await preset("Single sheet").getAttribute("aria-pressed")) === "true", "Single sheet is highlighted");
+  check((await page.locator(".layers li .swatch input").nth(1).inputValue()) === "#111111", "Single sheet: dark layer is black");
+  await shot("10-preset-single");
+  r = processResponse();
+  await page.getByRole("slider", { name: "Speck size", exact: true }).fill("9");
+  await r;
+  check((await preset("Single sheet").getAttribute("aria-pressed")) === "false", "changing a setting clears the highlight");
+  r = processResponse();
+  await preset("Logo / graphic").click();
+  json = await (await r).json();
+  check(json.layers.length === 3 && json.tone_cuts.length === 0 && json.layers.every((l) => l.enabled),
+    "Logo / graphic: three colours, graphic mode, all layers on");
+  check((await preset("Logo / graphic").getAttribute("aria-pressed")) === "true", "Logo / graphic is highlighted");
+  r = processResponse();
+  await preset("Portrait").click();
+  json = await (await r).json();
+  check(json.layers.length === 3 && json.tone_cuts.length === 2, "Portrait: three tones");
+} catch (e) {
+  check(false, `presets: ${e.message.split("\n")[0]}`);
+}
 
 check(errors.length === 0, `no page errors${errors.length ? ": " + errors.join(" | ") : ""}`);
 await browser.close();

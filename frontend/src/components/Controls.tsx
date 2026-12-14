@@ -1,4 +1,5 @@
 import { useEffect, useState, type ReactNode } from "react";
+import { PRESETS } from "../stencil/presets";
 import type { LoadedImage, Params, ProcessResult } from "../types";
 
 interface SliderProps {
@@ -89,9 +90,12 @@ interface ControlsProps {
   onChange: (patch: Partial<Params>) => void;
   onReset: () => void;
   onOpenFile: (file: File) => void;
+  /** Id of the preset the current settings match, or null. */
+  activePreset: string | null;
+  onPreset: (id: string) => void;
 }
 
-export function Controls({ params, image, result, onChange, onReset, onOpenFile }: ControlsProps) {
+export function Controls({ params, image, result, onChange, onReset, onOpenFile, activePreset, onPreset }: ControlsProps) {
   const p = params;
   const nCuts = p.num_layers - 1;
   const resultCuts = result && result.tone_cuts.length === nCuts ? result.tone_cuts : null;
@@ -144,6 +148,21 @@ export function Controls({ params, image, result, onChange, onReset, onOpenFile 
               {(p.width_mm + 2 * p.margin_mm).toFixed(0)} × {(heightMm + 2 * p.margin_mm).toFixed(0)} mm
             </div>
           )}
+        </Group>
+
+        <Group title="Start from">
+          <div className="preset-grid" role="group" aria-label="Presets">
+            {PRESETS.map((pr) => (
+              <button key={pr.id} className={activePreset === pr.id ? "active" : ""} aria-pressed={activePreset === pr.id}
+                title={pr.hint} onClick={() => onPreset(pr.id)}>
+                {pr.label}
+              </button>
+            ))}
+          </div>
+          <p className="hint">
+            {PRESETS.find((pr) => pr.id === activePreset)?.hint ??
+              "Pick a starting point, then fine-tune below. Size and detail are kept."}
+          </p>
         </Group>
 
         <Group title="Separation">

@@ -1,14 +1,5 @@
-import {
-  useCallback,
-  useEffect,
-  useLayoutEffect,
-  useMemo,
-  useRef,
-  useState,
-  type DragEvent,
-  type KeyboardEvent as ReactKeyboardEvent,
-  type PointerEvent as ReactPointerEvent,
-} from "react";
+import { useEffect, useMemo, useRef, useState, type DragEvent, type PointerEvent as ReactPointerEvent } from "react";
+import { CompareDivider, useSplitClip } from "../components/CompareSplit";
 import type { LoadedImage } from "../types";
 import { originalImageUrl } from "./api";
 import { BASELINE_EM, FONT_FAMILY, SEAM_PX, fontPx, pathsByColor } from "./render";
@@ -53,7 +44,6 @@ export function Preview(props: PreviewProps) {
   const panRef = useRef<{ x: number; y: number; tx: number; ty: number; id: number } | null>(null);
   /** Compare view: split line position as a fraction of the viewport width (painted to its left). */
   const [split, setSplit] = useState(0.5);
-  const splitDragRef = useRef<number | null>(null);
   const paintedTopRef = useRef<SVGSVGElement>(null);
 
   useEffect(() => setView(IDENTITY), [image?.image_id]);
@@ -101,59 +91,7 @@ export function Preview(props: PreviewProps) {
   const byColor = useMemo(() => (result ? pathsByColor(result) : []), [result]);
   const comparing = tab === "compare" && !!image && !!result;
 
-  // The split line stays put on screen while the picture is panned or zoomed under it, so the
-  // painted copy is clipped wherever the line crosses it. Measured after layout, written straight
-  // to the DOM so dragging the line does not re-render the (large) SVGs.
-  const updateClip = useCallback(() => {
-    const top = paintedTopRef.current;
-    const vp = viewportRef.current;
-    if (!top || !vp) return;
-    const r = top.getBoundingClientRect();
-    const v = vp.getBoundingClientRect();
-    if (r.width <= 0) return;
-    const x = v.left + split * v.width;
-    const pct = Math.min(100, Math.max(0, ((x - r.left) / r.width) * 100));
-    top.style.clipPath = `inset(0 ${(100 - pct).toFixed(3)}% 0 0)`;
-  }, [split]);
-  useLayoutEffect(updateClip, [updateClip, view, comparing, result]);
-  useEffect(() => {
-    const vp = viewportRef.current;
-    if (!comparing || !vp) return;
-    const ro = new ResizeObserver(updateClip);
-    ro.observe(vp);
-    return () => ro.disconnect();
-  }, [comparing, updateClip]);
-
-  const splitFromPointer = (clientX: number) => {
-    const v = viewportRef.current?.getBoundingClientRect();
-    if (v && v.width > 0) setSplit(Math.min(1, Math.max(0, (clientX - v.left) / v.width)));
-  };
-  const onSplitDown = (e: ReactPointerEvent) => {
-    if (e.button !== 0) return;
-    e.stopPropagation(); // drag the line, not the picture
-    (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
-    splitDragRef.current = e.pointerId;
-  };
-  const onSplitMove = (e: ReactPointerEvent) => {
-    if (splitDragRef.current !== e.pointerId) return;
-    e.stopPropagation();
-    splitFromPointer(e.clientX);
-  };
-  const onSplitUp = (e: ReactPointerEvent) => {
-    if (splitDragRef.current === e.pointerId) splitDragRef.current = null;
-  };
-  const onSplitKey = (e: ReactKeyboardEvent) => {
-    const step = e.shiftKey ? 0.1 : 0.02;
-    const next =
-      e.key === "ArrowLeft" ? split - step
-      : e.key === "ArrowRight" ? split + step
-      : e.key === "Home" ? 0
-      : e.key === "End" ? 1
-      : null;
-    if (next === null) return;
-    e.preventDefault();
-    setSplit(Math.min(1, Math.max(0, next)));
-  };
+  useSplitClip(viewportRef, paintedTopRef, comparing, split, [view, result]);
 
   const paintedSvg = (r: PbnResult, extra?: { className?: string; ref?: React.Ref<SVGSVGElement> }) => (
     <svg ref={extra?.ref} className={`sheet pbn-sheet ${extra?.className ?? ""}`} viewBox={`0 0 ${r.width_px} ${r.height_px}`}
@@ -212,9 +150,9 @@ export function Preview(props: PreviewProps) {
     content = paintedSvg(result);
   } else if (tab === "compare") {
     content = (
-      <div className="pbn-compare" data-view="compare">
+      <div className="compare-stack" data-view="compare">
         {templateSvg(result)}
-        {paintedSvg(result, { className: "pbn-compare-top", ref: paintedTopRef })}
+        {paintedSvg(result, { className: "compare-top", ref: paintedTopRef })}
       </div>
     );
   } else {
@@ -259,23 +197,8 @@ export function Preview(props: PreviewProps) {
           {content}
         </div>
         {comparing && (
-          <>
-            <span className="pbn-compare-label left">Painted</span>
-            <span className="pbn-compare-label right">Template</span>
-            <div className="pbn-split" style={{ left: `${split * 100}%` }} role="slider" tabIndex={0}
-              aria-label="Painted / template divider" aria-orientation="horizontal" aria-valuemin={0} aria-valuemax={100}
-              aria-valuenow={Math.round(split * 100)} aria-valuetext={`${Math.round(split * 100)}% painted`}
-              onPointerDown={onSplitDown} onPointerMove={onSplitMove} onPointerUp={onSplitUp} onPointerCancel={onSplitUp}
-              onDoubleClick={(e) => {
-                e.stopPropagation();
-                setSplit(0.5);
-              }}
-              onKeyDown={onSplitKey}>
-              <div className="pbn-split-knob" aria-hidden="true">
-                ‹ ›
-              </div>
-            </div>
-          </>
+          <CompareDivider split={split} onSplit={setSplit} viewportRef={viewportRef}
+            label="Painted / template divider" leftLabel="Painted" rightLabel="Template" />
         )}
         {image && (
           <div className="viewport-hint">

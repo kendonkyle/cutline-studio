@@ -39,6 +39,16 @@ For frontend development with hot reload: run `./run.sh` in one terminal and
   forgiving of slight misalignment and lets bridges hide under later layers.
 - **Photo mode** splits by brightness into N tones (adjust the tone cut sliders, or *Auto* for
   equal areas). **Graphic mode** picks N colours (k-means) for flat artwork.
+- **Start from** a preset, then fine-tune. Presets keep the width, margin, detail, substrate and
+  touch-up setting, and stay highlighted until you change something:
+  - *Single sheet* — one black-and-white stencil: two tones with the light base layer off (the
+    surface shows through) and the dark layer black. Move *Cut 1* to set the threshold.
+  - *Portrait* — three tones (highlights, mid-tones, shadows) with a little extra smoothing.
+  - *Detailed* — five tones with finer cleanup, for larger stencils.
+  - *Logo / graphic* — graphic mode, three colours, sharper corners.
+- **Preview tabs**: *Composite* (the finished piece), one tab per layer (card, cuts and bridges),
+  *Compare* (the composite over your photo with a divider you drag, or move with the arrow keys,
+  to wipe between them; the picture pans and zooms under it) and *Original*.
 - All cleanup values are in **mm / mm²** at the output size you set:
 
 | Control | What it does | Default |
