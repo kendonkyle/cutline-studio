@@ -1,26 +1,31 @@
 import { useEffect, useState } from "react";
 import StencilApp from "./stencil/StencilApp";
 import CutApp from "./cutfile/CutApp";
+import PbnApp from "./pbn/PbnApp";
 
 /**
  * Global app bar + app switcher. Routing is by URL hash:
- *   #/stencil (default) · #/cut · #/cut/p/<id> · #/cut/p/<id>/download
+ *   #/stencil (default) · #/cut · #/cut/p/<id> · #/cut/p/<id>/download · #/pbn
  * An empty hash goes to the last-used app (localStorage "app"), else the Stencil Creator.
  *
  * The switcher uses plain links with aria-current — never role="tab" (the stencil E2E counts tabs).
  */
-type AppId = "stencil" | "cut";
+type AppId = "stencil" | "cut" | "pbn";
 
 const STORAGE_KEY = "app";
 
 const APPS: { id: AppId; href: string; label: string; subtitle: string; title: string }[] = [
   { id: "stencil", href: "#/stencil", label: "Stencil Creator", subtitle: "multi-layer spray stencils for ScanNCut", title: "Stencil Creator" },
   { id: "cut", href: "#/cut", label: "Cut File Maker", subtitle: "photo → layered SVG cut file", title: "Cut File Maker" },
+  { id: "pbn", href: "#/pbn", label: "Paint by Numbers", subtitle: "photo → numbered paint-by-numbers template", title: "Paint by Numbers" },
 ];
+
+const isAppId = (v: string | null): v is AppId => APPS.some((a) => a.id === v);
 
 function readLastApp(): AppId {
   try {
-    return localStorage.getItem(STORAGE_KEY) === "cut" ? "cut" : "stencil";
+    const v = localStorage.getItem(STORAGE_KEY);
+    return isAppId(v) ? v : "stencil";
   } catch {
     return "stencil";
   }
@@ -43,15 +48,17 @@ function hashPath(): string {
 function appFor(path: string): AppId | null {
   if (path === "/cut" || path.startsWith("/cut/")) return "cut";
   if (path === "/stencil" || path.startsWith("/stencil/")) return "stencil";
+  if (path === "/pbn" || path.startsWith("/pbn/")) return "pbn";
   return null;
 }
 
 export default function Shell() {
   const [path, setPath] = useState<string>(() => {
     const p = hashPath();
-    if (appFor(p) === null && readLastApp() === "cut") {
-      window.history.replaceState(null, "", "#/cut");
-      return "/cut";
+    const last = readLastApp();
+    if (appFor(p) === null && last !== "stencil") {
+      window.history.replaceState(null, "", `#/${last}`);
+      return `/${last}`;
     }
     return p;
   });
@@ -63,11 +70,14 @@ export default function Shell() {
   }, []);
 
   const app: AppId = appFor(path) ?? "stencil";
-  // Keep the stencil app mounted (hidden) once visited, so switching away doesn't lose its work.
+  // Keep the in-memory apps mounted (hidden) once visited, so switching away doesn't lose their
+  // work. (The Cut File Maker saves its projects, so it remounts from the server.)
   const [stencilVisited, setStencilVisited] = useState(app === "stencil");
+  const [pbnVisited, setPbnVisited] = useState(app === "pbn");
   useEffect(() => {
     writeLastApp(app);
     if (app === "stencil") setStencilVisited(true);
+    if (app === "pbn") setPbnVisited(true);
     const meta = APPS.find((a) => a.id === app)!;
     document.title = meta.title;
   }, [app]);
@@ -97,6 +107,11 @@ export default function Shell() {
         {app === "cut" && (
           <div className="shell-app">
             <CutApp route={path} />
+          </div>
+        )}
+        {(pbnVisited || app === "pbn") && (
+          <div className="shell-app" hidden={app !== "pbn"}>
+            <PbnApp />
           </div>
         )}
       </div>

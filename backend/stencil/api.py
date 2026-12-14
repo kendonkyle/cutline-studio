@@ -17,6 +17,7 @@ from pydantic import BaseModel, Field
 
 from cutfile.api import configure as configure_cutfile
 from cutfile.api import router as cutfile_router
+from pbn.api import router as pbn_router
 
 from .export import build_zip
 from .params import Params
@@ -134,6 +135,8 @@ def export(req: ExportRequest):
 # Cut File Maker: /api/cut/*; data in $CUTFILE_DATA_DIR or <repo>/data/cutfile.
 configure_cutfile()
 app.include_router(cutfile_router)
+# Paint by Numbers: /api/pbn/*; images in memory, like the stencil store.
+app.include_router(pbn_router)
 
 # Mounted last so /api routes take precedence.
 if FRONTEND_DIST.is_dir():

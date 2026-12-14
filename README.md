@@ -1,6 +1,6 @@
-# Stencil Creator + Cut File Maker
+# Stencil Creator + Cut File Maker + Paint by Numbers
 
-Two tools in one local app; switch between them with the links in the top bar.
+Three tools in one local app; switch between them with the links in the top bar.
 
 - **Stencil Creator** — turn a photo or artwork into a set of **multi-layer spray-paint
   stencils** you can cut on a Brother ScanNCut (or any cutter that imports SVG). It separates the
@@ -10,6 +10,9 @@ Two tools in one local app; switch between them with the links in the top bar.
 - **Cut File Maker** — turn a photo into a bold line-art **layered SVG cut file** (vinyl decals,
   HTV, layered cardstock): remove the background, touch up with colours, and download one SVG with a
   path per colour layer. See [Cut File Maker](#cut-file-maker) below.
+- **Paint by Numbers** — turn a photo into a printable **paint-by-numbers template**: outlined
+  regions, each with the number of its paint, plus a colour key, a painted reference and a palette
+  list. See [Paint by Numbers](#paint-by-numbers) below.
 
 ## Install (macOS)
 
@@ -97,6 +100,42 @@ Open it from the top bar (or `http://127.0.0.1:8000/#/cut`).
    pixels). The SVG has one filled path per visible layer, bottom to top — exactly what the canvas
    shows. In your cutter software delete the background layer if you don't want it cut.
 
+## Paint by Numbers
+
+Open it from the top bar (or `http://127.0.0.1:8000/#/pbn`), then open or drop an image. The
+preview updates as you move the sliders; *Template* is what you print, *Painted* is the finished
+look, *Compare* puts the painted picture over the template with a divider you drag (or move with
+the arrow keys) to wipe between them, and *Original* is your photo. Wheel zooms, drag pans,
+double-click fits.
+
+How it works: the photo is smoothed with an edge-preserving filter (texture flattens, edges stay),
+reduced to N colours with k-means in CIE Lab, and then every region that is too small to paint or
+too narrow to hold a number is merged into its neighbours (thin slivers such as whiskers are
+trimmed off bigger regions too). Borders are traced along pixel edges and each border between two
+regions is smoothed **once and shared** by both, so outlines are single lines and filled regions
+meet without gaps. Each number sits at the point of its region farthest from the border, sized to
+fit. Paints are numbered lightest (1) to darkest.
+
+| Control | What it does | Default |
+|---|---|---|
+| Width | Printed width of the picture; the region limits are measured at this size | 400 mm |
+| Detail | Processing resolution (long side) | 1200 px |
+| Colours | Number of paints (unused ones are dropped) | 16 |
+| Smoothing | Edge-preserving smoothing before colours are picked; more = simpler areas | 1.0 mm |
+| Min region size | Smaller areas are merged into their neighbours | 10 mm² |
+| Min region width | Narrower areas are merged, so every region fits a number | 2.0 mm |
+| Outline smoothing | 0 follows the pixels; higher = rounder outlines | 2 |
+| Line width / Number size / Colour hint | Template style only (no reprocessing); numbers shrink to fit small regions, never below 1 mm; the hint tints regions with a pale version of their paint | 0.25 mm / 3 mm / 0 % |
+
+**Palette** (right): click a colour to highlight its regions; click the swatch to change the paint
+colour (e.g. to match paints you own) — this changes the key, painted view and downloads, not the
+regions. Changes are kept until the colours are re-picked (Colours, Smoothing, Width or Detail).
+
+**Download** (real size, 10 mm margin): *Template* SVG (outlines, numbers and, unless turned off,
+the colour key below the picture), *Painted* SVG, *Palette CSV* (number, hex, RGB, coverage,
+regions) or all three as a zip. Downloads use exactly the geometry shown in the preview. Print the
+SVG at 100 % from a browser or a vector editor.
+
 ## Tests
 
 ```bash
@@ -104,8 +143,10 @@ Open it from the top bar (or `http://127.0.0.1:8000/#/cut`).
 node frontend/e2e/unit-raster.mjs                     # Cut File Maker pixel/layer logic
 node frontend/e2e/smoke.mjs   path/to/photo.jpg out/  # Stencil Creator browser test (needs ./run.sh + Google Chrome)
 node frontend/e2e/cutfile.mjs path/to/photo.jpg out/  # Cut File Maker browser test
+node frontend/e2e/pbn.mjs     path/to/photo.jpg out/  # Paint by Numbers browser test
 ```
 
 ## Not yet
 
 FCM export and manual touch-up for the Stencil Creator (hand-placed bridges, erasing) are deferred.
+Paint by Numbers has no PDF export, fixed paint sets or manual region editing yet.
