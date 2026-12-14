@@ -61,6 +61,15 @@ For frontend development with hot reload: run `./run.sh` in one terminal and
   draws it in the browser at about 4000 px on its long side and opens it as the image (named
   after the first line) with the *Single sheet* preset and a 50% tone cut, so you get one
   black-and-white sheet. The centres of O, A, D, R and so on are islands, so bridges hold them on.
+- **Saved stencils**: every image you open (or text you create) becomes a saved stencil, and
+  your work on it saves itself as you go: every setting, the photo adjustments, background
+  marks, hand edits, tone cuts, layer colours and which layers are on. The sidebar shows its
+  name (click to rename it) and *Saved* / *Saving…* next to it. The address
+  (`#/stencil/p/<id>`) names the stencil, so a reload, a bookmark or the browser's Back button
+  brings it back as you left it. *My stencils…* (or the link on the empty page) lists them
+  newest first with a picture of each stencil; click one to open it, or *Delete* it. They live
+  in `data/stencil/` (override with `STENCIL_DATA_DIR`): the original file, the settings and a
+  thumbnail per stencil. Export and print choices are kept in the browser, not per stencil.
 - **Start from** a preset, then fine-tune. Presets keep the width, margin, detail, substrate and
   touch-up setting, and stay highlighted until you change something:
   - *Single sheet* — one black-and-white stencil: two tones with the light base layer off (the

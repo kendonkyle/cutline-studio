@@ -1,4 +1,4 @@
-import { DEFAULT_ADJUST, type Adjust, type Params, type PrintOptions, type ProcessResult, type UploadResult } from "./types";
+import { DEFAULT_ADJUST, type Adjust, type LoadedImage, type Params, type PrintOptions, type ProcessResult } from "./types";
 
 export class ApiError extends Error {
   constructor(message: string, public status: number) {
@@ -31,13 +31,71 @@ export async function errorFrom(res: Response): Promise<ApiError> {
   return new ApiError(msg, res.status);
 }
 
-export async function uploadImage(file: File): Promise<UploadResult> {
+/** Opens the image and saves it as a new project (image_id is the project id; name from the file). */
+export async function uploadImage(file: File): Promise<LoadedImage> {
   const fd = new FormData();
   fd.append("file", file);
   const res = await fetch("/api/image", { method: "POST", body: fd });
   if (!res.ok) throw await errorFrom(res);
   return res.json();
 }
+
+// ---------------------------------------------------------------- saved stencils
+
+export interface ProjectSummary {
+  id: string;
+  name: string;
+  /** ISO-8601 UTC. */
+  created: string;
+  updated: string;
+  width_px: number;
+  height_px: number;
+}
+
+/** What the editor saves: the params plus the per-layer colour and on/off choices (null = auto). */
+export interface EditorState {
+  params: Params;
+  color_overrides: (string | null)[];
+  enabled_overrides: (boolean | null)[];
+}
+
+export interface Project extends ProjectSummary {
+  /** null until the editor first saves. */
+  state: EditorState | null;
+}
+
+const projectPath = (id: string) => `/api/projects/${encodeURIComponent(id)}`;
+const JSON_HEADERS = { "Content-Type": "application/json" };
+
+async function call<T>(url: string, init?: RequestInit): Promise<T> {
+  const res = await fetch(url, init);
+  if (!res.ok) throw await errorFrom(res);
+  return res.status === 204 ? (undefined as T) : res.json();
+}
+
+export const listProjects = (signal?: AbortSignal) => call<ProjectSummary[]>("/api/projects", { signal });
+export const getProject = (id: string, signal?: AbortSignal) => call<Project>(projectPath(id), { signal });
+export const renameProject = (id: string, name: string) =>
+  call<ProjectSummary>(projectPath(id), { method: "PATCH", headers: JSON_HEADERS, body: JSON.stringify({ name }) });
+export const deleteProject = (id: string) => call<void>(projectPath(id), { method: "DELETE" });
+
+/** Keepalive requests (sent while the page closes) may carry at most 64 KB. */
+const KEEPALIVE_MAX = 60_000;
+
+/** `keepalive` lets the save outlive the page (when the body is small enough to allow it). */
+export function saveProjectState(id: string, state: EditorState, keepalive = false): Promise<ProjectSummary> {
+  const body = JSON.stringify(state);
+  return call<ProjectSummary>(`${projectPath(id)}/state`, {
+    method: "PUT", headers: JSON_HEADERS, body, keepalive: keepalive && body.length < KEEPALIVE_MAX,
+  });
+}
+
+export const putProjectThumb = (id: string, png: Blob) =>
+  call<void>(`${projectPath(id)}/thumb`, { method: "PUT", headers: { "Content-Type": "image/png" }, body: png });
+
+/** `version` (the project's updated time) makes a changed thumbnail a new URL. */
+export const projectThumbUrl = (id: string, version: string) =>
+  `${projectPath(id)}/thumb.png?v=${encodeURIComponent(version)}`;
 
 /**
  * The photo as processing sees it (long side <= 1500 px), with `adjust` applied; `full` keeps the

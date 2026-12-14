@@ -94,7 +94,10 @@ def test_store_keeps_last_10(client):
     ids = [client.post("/api/image", files={"file": ("s.png", data, "image/png")}).json()["image_id"]
            for _ in range(12)]
     assert len(api._store) <= 10
-    assert client.post("/api/process", json={"image_id": ids[0], "params": {}}).status_code == 404
+    assert ids[0] not in api._store
+    # every upload is a saved project: one that dropped out of memory is read back from disk
+    assert client.post("/api/process", json={"image_id": ids[0], "params": {}}).status_code == 200
+    assert ids[0] in api._store and len(api._store) <= 10
     assert client.post("/api/process", json={"image_id": ids[-1], "params": {}}).status_code == 200
 
 

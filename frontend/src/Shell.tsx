@@ -5,7 +5,7 @@ import PbnApp from "./pbn/PbnApp";
 
 /**
  * Global app bar + app switcher. Routing is by URL hash:
- *   #/stencil (default) · #/cut · #/cut/p/<id> · #/cut/p/<id>/download · #/pbn
+ *   #/stencil (default) · #/stencil/p/<id> · #/cut · #/cut/p/<id> · #/cut/p/<id>/download · #/pbn
  * An empty hash goes to the last-used app (localStorage "app"), else the Stencil Creator.
  *
  * The switcher uses plain links with aria-current — never role="tab" (the stencil E2E counts tabs).
@@ -70,8 +70,8 @@ export default function Shell() {
   }, []);
 
   const app: AppId = appFor(path) ?? "stencil";
-  // Keep the in-memory apps mounted (hidden) once visited, so switching away doesn't lose their
-  // work. (The Cut File Maker saves its projects, so it remounts from the server.)
+  // Keep the stencil and paint-by-numbers apps mounted (hidden) once visited, so switching away
+  // keeps their place and undo history. (The Cut File Maker remounts from its saved projects.)
   const [stencilVisited, setStencilVisited] = useState(app === "stencil");
   const [pbnVisited, setPbnVisited] = useState(app === "pbn");
   useEffect(() => {
@@ -101,7 +101,7 @@ export default function Shell() {
       <div className="shell-body">
         {(stencilVisited || app === "stencil") && (
           <div className="shell-app" hidden={app !== "stencil"}>
-            <StencilApp />
+            <StencilApp route={app === "stencil" ? path : null} />
           </div>
         )}
         {app === "cut" && (

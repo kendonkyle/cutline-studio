@@ -58,8 +58,11 @@ interface PreviewProps {
   substrate: string;
   busy: boolean;
   lastMs: number | null;
-  uploading: boolean;
+  /** "Uploading…" / "Opening…" while an image is on its way, else null. */
+  loading: string | null;
   onOpenFile: (f: File) => void;
+  /** Opens "My stencils". */
+  onProjects: () => void;
   /** Print page grid to draw over the sheet, or null. */
   pages: PageLayout | null;
   /** Touch-up sheets on: the composite shows their fills, layer views outline their holes. */
@@ -90,7 +93,7 @@ interface View {
 const IDENTITY: View = { scale: 1, tx: 0, ty: 0 };
 
 export function Preview(props: PreviewProps) {
-  const { tab, onTab, image, result, colors, enabled, substrate, busy, lastMs, uploading, onOpenFile, pages, touchup,
+  const { tab, onTab, image, result, colors, enabled, substrate, busy, lastMs, loading, onOpenFile, onProjects, pages, touchup,
     adjust, cropping, onCrop, onCroppingDone, marking, markTool, brushMm, strokes, onMark, widthMm, marginMm, edit } = props;
   const [view, setView] = useState<View>(IDENTITY);
   const [dragOver, setDragOver] = useState(false);
@@ -176,13 +179,21 @@ export function Preview(props: PreviewProps) {
 
   let content: React.ReactNode = null;
   if (!image) {
-    content = (
+    content = loading ? (
+      <div className="empty muted">{loading}</div>
+    ) : (
       <div className="empty">
         <div className="empty-icon">⬚</div>
         <p>
           <strong>Drop an image here</strong> or use “Open image…”
         </p>
         <p className="muted">PNG or JPEG. The image is processed locally.</p>
+        <p>
+          or carry on with one of{" "}
+          <button className="linklike link" onClick={onProjects}>
+            My stencils
+          </button>
+        </p>
       </div>
     );
   } else if (tab.kind === "original" && cropping) {
@@ -209,7 +220,7 @@ export function Preview(props: PreviewProps) {
   } else if (tab.kind === "original") {
     content = <img className="original" src={originalImageUrl(image.image_id, adjust)} alt={image.name} draggable={false} />;
   } else if (!result) {
-    content = <div className="empty muted">{uploading ? "Uploading…" : "Processing…"}</div>;
+    content = <div className="empty muted">{loading ?? "Processing…"}</div>;
   } else if (tab.kind === "compare") {
     const { sheet_w_mm: W, sheet_h_mm: H, margin_mm: M, image_w_mm: IW, image_h_mm: IH } = result;
     content = (
@@ -295,7 +306,7 @@ export function Preview(props: PreviewProps) {
         </button>
         <div className="tabs-spacer" />
         <div className={`status ${busy ? "busy" : ""}`} title={timingTitle(result)}>
-          {uploading ? "uploading…" : busy ? "processing…" : lastMs !== null ? `${Math.round(lastMs)} ms` : ""}
+          {loading ? loading.toLowerCase() : busy ? "processing…" : lastMs !== null ? `${Math.round(lastMs)} ms` : ""}
         </div>
       </div>
       <div

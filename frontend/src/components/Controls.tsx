@@ -1,6 +1,7 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { adjustedSize, isDefaultAdjust, mirror, turn } from "../adjust";
 import { PRESETS } from "../stencil/presets";
+import type { SaveStatus } from "../stencil/StencilApp";
 import { MAX_TEXT_CHARS, TEXT_FONTS, textLines, type TextOptions } from "../stencil/text";
 import { DEFAULT_ADJUST, type Adjust, type LoadedImage, type Params, type ProcessResult } from "../types";
 
@@ -119,10 +120,48 @@ interface ControlsProps {
   marks: MarkTools;
   /** Make a text stencil (draws the text, then opens it like a photo). */
   onText: (o: TextOptions) => void;
+  /** Autosave state of the open stencil (null: nothing to say yet). */
+  saveStatus: SaveStatus | null;
+  onRename: (name: string) => void;
+  /** Opens "My stencils". */
+  onProjects: () => void;
+}
+
+const SAVE_TEXT: Record<SaveStatus, string> = { saved: "Saved", saving: "Saving…", error: "Not saved" };
+const SAVE_TITLE: Record<SaveStatus, string> = {
+  saved: "Saved on this computer: find it again under My stencils",
+  saving: "Saving your changes…",
+  error: "Autosave failed; it tries again on your next change",
+};
+
+/** The stencil's name: edit and press Enter (or click away) to rename; Escape undoes. */
+function NameField({ name, onRename }: { name: string; onRename: (name: string) => void }) {
+  const [draft, setDraft] = useState(name);
+  const cancelRef = useRef(false);
+  useEffect(() => setDraft(name), [name]);
+  const commit = () => {
+    const next = draft.trim();
+    if (cancelRef.current || !next) {
+      cancelRef.current = false;
+      setDraft(name);
+    } else if (next !== name) onRename(next);
+  };
+  return (
+    <input className="name-input" aria-label="Stencil name" value={draft} maxLength={200} title="Rename this stencil"
+      onChange={(e) => setDraft(e.target.value)} onBlur={commit}
+      onKeyDown={(e) => {
+        if (e.key === "Enter") e.currentTarget.blur();
+        else if (e.key === "Escape") {
+          cancelRef.current = true;
+          e.currentTarget.blur();
+        }
+      }} />
+  );
 }
 
 export function Controls({
   params, image, result, onChange, onReset, onOpenFile, activePreset, onPreset, cropping, onCropping, marks, onText,
+  saveStatus, onRename, onProjects,
 }: ControlsProps) {
   const [textOpen, setTextOpen] = useState(false);
   const [text, setText] = useState("");
@@ -162,7 +201,10 @@ export function Controls({
             />
             {image ? "Open another image…" : "Open image…"}
           </label>
-          <button className={`text-toggle ${textOpen ? "active" : ""}`} aria-expanded={textOpen}
+          <button className="side-button" onClick={onProjects} title="Open a stencil you made before">
+            My stencils…
+          </button>
+          <button className={`side-button ${textOpen ? "active" : ""}`} aria-expanded={textOpen}
             onClick={() => setTextOpen((o) => !o)} title="Make a stencil of some text">
             {textOpen ? "Close text" : "Text…"}
           </button>
@@ -194,7 +236,13 @@ export function Controls({
           )}
           {image && (
             <div className="meta">
-              <div className="filename" title={image.name}>{image.name}</div>
+              <div className="name-row">
+                <NameField name={image.name} onRename={onRename} />
+                <span className="save-status" data-status={saveStatus ?? "none"} aria-live="polite"
+                  title={saveStatus ? SAVE_TITLE[saveStatus] : undefined}>
+                  {saveStatus ? SAVE_TEXT[saveStatus] : ""}
+                </span>
+              </div>
               <div>
                 {image.width_px} × {image.height_px} px
               </div>

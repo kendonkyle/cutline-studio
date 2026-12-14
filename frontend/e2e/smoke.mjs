@@ -24,7 +24,11 @@ const errors = [];
 page.on("pageerror", (e) => errors.push(String(e)));
 page.on("console", (m) => m.type() === "error" && errors.push(m.text()));
 
-const processResponse = () => page.waitForResponse((r) => r.url().endsWith("/api/process") && r.ok(), { timeout: 20000 });
+const processResponse = () => {
+  const p = page.waitForResponse((r) => r.url().endsWith("/api/process") && r.ok(), { timeout: 20000 });
+  p.catch(() => {}); // a check that fails before awaiting it reports its own error
+  return p;
+};
 const shot = (name) => page.screenshot({ path: path.join(outDir, `${name}.png`) });
 
 await page.goto(base);
@@ -33,6 +37,8 @@ await shot("00-empty");
 let resp = processResponse();
 await page.setInputFiles("input[type=file]", image);
 let result = await (await resp).json();
+// every image is saved as a stencil: the URL names it
+const photoId = /#\/stencil\/p\/([0-9a-f]{32})$/.exec(page.url())?.[1];
 await page.waitForTimeout(300);
 check(result.layers.length === 4, `default process returns 4 layers (got ${result.layers.length})`);
 check(result.layers.every((l) => typeof l.paint_d === "string"), "every layer has paint_d");
@@ -535,11 +541,122 @@ try {
   check(json.tone_cuts.length === 1 && Math.abs(json.tone_cuts[0] - 0.5) < 1e-6, "text: threshold at mid-grey");
   const l = json.layers[1];
   check(l.islands_found >= 4 && l.islands_bridged === l.islands_found, `text: the centres of R, O, A, D are bridged (${l.islands_bridged}/${l.islands_found})`);
-  check((await page.locator(".meta .filename").innerText()) === "ROAD.png", "text: named after the text");
+  check((await page.getByLabel("Stencil name").inputValue()) === "ROAD", "text: named after the text");
   await page.waitForTimeout(300);
   await shot("12-text");
 } catch (e) {
   check(false, `text: ${e.message.split("\n")[0]}`);
+}
+
+// Saved stencils: every image saves as you work; reload, rename, My stencils, Back, delete
+try {
+  const ID = /#\/stencil\/p\/([0-9a-f]{32})$/;
+  const saveDone = () => page.waitForResponse((r) => /\/api\/projects\/[0-9a-f]{32}\/state$/.test(r.url()) && r.request().method() === "PUT", { timeout: 10000 });
+  const statusIs = (want) => page.waitForFunction((w) => document.querySelector(".save-status")?.dataset.status === w, want, { timeout: 10000 });
+  check(ID.test(page.url()), `the URL names the open stencil (${page.url().split("#")[1]})`);
+  const textId = ID.exec(page.url())?.[1];
+  await statusIs("saved");
+  check((await page.locator(".save-status").innerText()).includes("Saved"), "the text stencil shows Saved");
+
+  // a change saves on its own, and so does the stencil's picture for the list
+  let saved = saveDone();
+  const thumbPut = page.waitForResponse((r) => r.url().endsWith(`/api/projects/${textId}/thumb`) && r.request().method() === "PUT", { timeout: 15000 });
+  await setSlider("Width", 400);
+  check((await saved).ok(), "changing the width saves the stencil");
+  check((await thumbPut).status() === 204, "the stencil's picture is saved for My stencils");
+  await statusIs("saved");
+
+  // a hand edit, then a new name
+  await page.getByRole("tab", { name: "Layer 2", exact: true }).click();
+  await page.getByRole("button", { name: "Edit layer 2", exact: true }).click();
+  const box = await page.locator("rect.stroke-pad").boundingBox();
+  let r = processResponse();
+  saved = saveDone();
+  await page.getByRole("radio", { name: "Card", exact: true }).click();
+  await page.mouse.move(box.x + box.width * 0.1, box.y + box.height * 0.5);
+  await page.mouse.down();
+  await page.mouse.move(box.x + box.width * 0.9, box.y + box.height * 0.5, { steps: 6 });
+  await page.mouse.up();
+  await r;
+  await saved;
+  await page.getByRole("button", { name: "Done editing", exact: true }).click();
+  const renamed = page.waitForResponse((x) => x.url().endsWith(`/api/projects/${textId}`) && x.request().method() === "PATCH", { timeout: 10000 });
+  await page.getByLabel("Stencil name").fill("Road sign");
+  await page.getByLabel("Stencil name").press("Enter");
+  check((await renamed).ok(), "renaming saves the name");
+
+  // reload: the same stencil, as it was, without saving it again
+  let puts = 0;
+  const countPuts = (x) => x.method() === "PUT" && x.url().endsWith("/state") && puts++;
+  page.on("request", countPuts);
+  r = processResponse();
+  await page.reload();
+  let json = await (await r).json();
+  check(page.url().endsWith(`/stencil/p/${textId}`), "reload keeps the stencil's URL");
+  check(json.layers.length === 2 && !json.layers[0].enabled && json.layers[1].enabled, "reload: the same two layers, base off");
+  check((await page.getByRole("slider", { name: "Width", exact: true }).inputValue()) === "400", "reload: the width as saved");
+  check((await page.getByLabel("Stencil name").inputValue()) === "Road sign", "reload: the new name");
+  check((await page.locator(".layers li").nth(1).locator(".badge.edited").innerText()) === "1 edit", "reload: the hand edit is back");
+  await statusIs("saved");
+  await page.waitForTimeout(1500);
+  check(puts === 0, `reopening does not save again (${puts} saves)`);
+  page.off("request", countPuts);
+
+  // My stencils: both images, newest first, with their pictures
+  const stem = path.parse(image).name;
+  await page.getByRole("button", { name: "My stencils…", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "My stencils" });
+  await dialog.locator("li").first().waitFor();
+  const names = await dialog.locator(".project-name").allInnerTexts();
+  check(names[0] === "Road sign", `My stencils lists the newest first (${names.slice(0, 3).join(", ")})`);
+  const photoItem = dialog.locator(`li[data-project="${photoId}"]`);
+  check((await photoItem.locator(".project-name").innerText()) === stem, `and the photo, ${stem}`);
+  check((await dialog.locator("li.current .badge").innerText()) === "Open now", "the open stencil is marked");
+  const sizes = await dialog.locator("img").evaluateAll((imgs) => Promise.all(imgs.map((img) =>
+    img.complete ? img.naturalWidth : new Promise((res) => { img.onload = () => res(img.naturalWidth); img.onerror = () => res(0); }))));
+  check(sizes.every((w) => w > 0), "every stencil has a picture");
+  check(sizes[0] === 480, `the open stencil's picture is the stencil, not the photo (${sizes[0]} px wide)`);
+  await shot("13-my-stencils");
+
+  // open the photo: its own settings come back
+  r = processResponse();
+  await photoItem.getByRole("button", { name: `Open ${stem}`, exact: true }).click();
+  json = await (await r).json();
+  check(!(await dialog.isVisible()), "opening a stencil closes the list");
+  check((await page.getByLabel("Stencil name").inputValue()) === stem, `opens ${stem}`);
+  check(json.layers.length === 3 && json.tone_cuts.length === 2, "it comes back as it was left (Portrait, three tones)");
+  check((await page.getByRole("slider", { name: "Width", exact: true }).inputValue()) === "600", "with its own width");
+  check(ID.exec(page.url())?.[1] === photoId, "the URL follows");
+
+  // Back: the text stencil again
+  r = processResponse();
+  await page.goBack();
+  json = await (await r).json();
+  check((await page.getByLabel("Stencil name").inputValue()) === "Road sign" && json.layers.length === 2, "Back returns to the previous stencil");
+
+  // delete the open stencil: the editor empties
+  await page.getByRole("button", { name: "My stencils…", exact: true }).click();
+  await dialog.locator("li").first().waitFor();
+  const textItem = dialog.locator(`li[data-project="${textId}"]`);
+  await textItem.getByRole("button", { name: "Delete Road sign", exact: true }).click();
+  const deleted = page.waitForResponse((x) => x.url().endsWith(`/api/projects/${textId}`) && x.request().method() === "DELETE");
+  await textItem.getByRole("button", { name: "Delete", exact: true }).click();
+  check((await deleted).status() === 204, "Delete removes it on the server");
+  await page.waitForFunction(() => !document.querySelector(".projects-list li.current"));
+  check(!(await textItem.count()) && (await photoItem.count()) === 1, "the list drops it");
+  await dialog.getByRole("button", { name: "Close", exact: true }).click();
+  check(await page.getByText("Drop an image here").isVisible(), "the editor is empty again");
+  check(page.url().endsWith("#/stencil"), "and the URL is the plain app's");
+  check((await page.request.get(`${base}/api/projects/${textId}`)).status() === 404, "the deleted stencil is gone");
+
+  // the empty editor offers the saved ones
+  r = processResponse();
+  await page.getByRole("button", { name: "My stencils", exact: true }).click();
+  await photoItem.getByRole("button", { name: `Open ${stem}`, exact: true }).click();
+  json = await (await r).json();
+  check(json.layers.length === 3, "the empty editor's My stencils link opens one");
+} catch (e) {
+  check(false, `saved stencils: ${e.message.split("\n")[0]}`);
 }
 
 check(errors.length === 0, `no page errors${errors.length ? ": " + errors.join(" | ") : ""}`);
