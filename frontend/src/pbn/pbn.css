@@ -1,0 +1,38 @@
+/* Paint by Numbers — layout comes from styles.css (.app/.main/.sidebar/.preview/.rightcol). */
+
+.pbn-sheet text { user-select: none; }
+
+.pbn-check { display: flex; align-items: center; gap: 8px; font-size: 13px; cursor: pointer; }
+.pbn-check input { accent-color: var(--accent); margin: 0; }
+
+.pbn-palette li { display: grid; grid-template-columns: auto 1fr auto; align-items: center; gap: 10px; padding: 6px 12px; border-bottom: 1px solid var(--border); }
+.pbn-palette li:last-child { border-bottom: none; }
+.pbn-palette li.selected { background: var(--panel-2); box-shadow: inset 3px 0 0 var(--accent); }
+.pbn-swatch { width: 26px; height: 26px; border-radius: 5px; border: 1px solid rgba(127, 127, 127, 0.6); cursor: pointer; position: relative; flex: none; }
+.pbn-swatch input { position: absolute; opacity: 0; inset: 0; width: 100%; height: 100%; cursor: pointer; }
+.pbn-swatch:focus-within { outline: 2px solid var(--accent); outline-offset: 1px; }
+button.pbn-entry { display: flex; align-items: baseline; gap: 10px; min-width: 0; }
+.pbn-number { font-weight: 700; font-size: 15px; min-width: 22px; font-variant-numeric: tabular-nums; }
+.pbn-hex { font-size: 12px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pbn-palette .panel-head button.small { font-size: 11px; }
+
+.pbn-download-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; padding: 10px 12px 0; }
+.pbn-download-grid button { padding: 6px 4px; font-size: 13px; }
+
+/* Compare view: painted copy over the template, clipped at a divider the user drags. */
+.pbn-compare { position: relative; width: 100%; height: 100%; }
+.pbn-compare > svg.sheet { position: absolute; inset: 0; }
+.pbn-compare > svg.pbn-compare-top { filter: none; pointer-events: none; }
+.pbn-split { position: absolute; top: 0; bottom: 0; width: 0; z-index: 2; cursor: ew-resize; touch-action: none; outline: none; }
+.pbn-split::before { content: ""; position: absolute; top: 0; bottom: 0; left: -12px; width: 24px; } /* wider grab area */
+.pbn-split::after { content: ""; position: absolute; top: 0; bottom: 0; left: -1px; width: 2px; background: #fff; box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.35), 0 0 6px rgba(0, 0, 0, 0.3); }
+.pbn-split-knob {
+  position: absolute; top: 50%; left: 0; transform: translate(-50%, -50%); z-index: 1;
+  width: 36px; height: 36px; border-radius: 50%; background: #fff; color: #333; border: 1px solid rgba(0, 0, 0, 0.25);
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.35); display: flex; align-items: center; justify-content: center;
+  font-size: 16px; font-weight: 700; letter-spacing: 2px; user-select: none;
+}
+.pbn-split:focus-visible .pbn-split-knob { outline: 2px solid var(--accent); outline-offset: 2px; }
+.pbn-compare-label { position: absolute; top: 8px; z-index: 1; pointer-events: none; font-size: 11px; font-weight: 600; background: var(--panel); border: 1px solid var(--border); border-radius: 4px; padding: 2px 6px; opacity: 0.92; }
+.pbn-compare-label.left { left: 8px; }
+.pbn-compare-label.right { right: 8px; }

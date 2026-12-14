@@ -7,7 +7,7 @@ export class ApiError extends Error {
   }
 }
 
-async function errorFrom(res: Response): Promise<ApiError> {
+export async function errorFrom(res: Response): Promise<ApiError> {
   let msg = `${res.status} ${res.statusText}`;
   try {
     const text = await res.text();
@@ -58,7 +58,7 @@ export async function processImage(
   return res.json();
 }
 
-function filenameFromDisposition(header: string | null, fallback: string): string {
+export function filenameFromDisposition(header: string | null, fallback: string): string {
   if (!header) return fallback;
   const star = /filename\*\s*=\s*(?:UTF-8'')?([^;]+)/i.exec(header);
   if (star) {

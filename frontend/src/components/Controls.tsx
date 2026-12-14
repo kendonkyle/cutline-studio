@@ -69,7 +69,7 @@ export function Slider({ label, value, min, max, step, unit, decimals = 1, hint,
   );
 }
 
-function Group({ title, children, defaultOpen = true }: { title: string; children: ReactNode; defaultOpen?: boolean }) {
+export function Group({ title, children, defaultOpen = true }: { title: string; children: ReactNode; defaultOpen?: boolean }) {
   return (
     <details className="group" open={defaultOpen}>
       <summary>{title}</summary>
