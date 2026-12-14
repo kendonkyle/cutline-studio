@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ApiError, exportAndDownload, processImage, uploadImage, type SheetFormat } from "../api";
 import { Controls } from "../components/Controls";
 import { DPIS, FORMATS, LayerList } from "../components/LayerList";
-import { Preview, type Tab } from "../components/Preview";
+import { Preview, type EditTool, type Tab } from "../components/Preview";
 import { PrintPanel } from "../components/PrintPanel";
 import { Warnings } from "../components/Warnings";
 import { planPages, sheetTiles } from "../printLayout";
@@ -13,6 +13,7 @@ import {
   DEFAULT_PARAMS,
   DEFAULT_PRINT,
   type Adjust,
+  type Edit,
   type Stroke,
   type LoadedImage,
   type Params,
@@ -26,9 +27,15 @@ const MAX_UNDO = 100;
 /** The part of the params that undo / redo restores. */
 interface Snap {
   bgStrokes: Stroke[];
+  edits: Edit[];
 }
-const snapOf = (p: Params): Snap => ({ bgStrokes: p.background.strokes });
-const restore = (p: Params, s: Snap): Params => ({ ...p, background: { ...p.background, strokes: s.bgStrokes } });
+const snapOf = (p: Params): Snap => ({ bgStrokes: p.background.strokes, edits: p.edits });
+const restore = (p: Params, s: Snap): Params => ({
+  ...p,
+  background: { ...p.background, strokes: s.bgStrokes },
+  edits: s.edits,
+});
+const EDITS_CLEARED = "Hand edits were cleared: they belonged to the previous layers.";
 const PRINT_KEY = "stencil.print";
 const EXPORT_KEY = "stencil.export";
 
@@ -94,6 +101,10 @@ export default function StencilApp() {
   const [marking, setMarking] = useState(false);
   const [markTool, setMarkTool] = useState<"keep" | "remove">("keep");
   const [brushMm, setBrushMm] = useState(4);
+  const [editing, setEditing] = useState(false);
+  const [editTool, setEditTool] = useState<EditTool>("card");
+  const [editBrushMm, setEditBrushMm] = useState(1.5);
+  const [notice, setNotice] = useState<string | null>(null);
   /**
    * Undo / redo over hand-drawn strokes (background marks). Settings have their own controls and
    * are not part of it.
@@ -210,12 +221,19 @@ export default function StencilApp() {
 
   const onChange = useCallback((patch: Partial<Params>) => {
     const prev = paramsRef.current;
-    if (patch.num_layers !== undefined && patch.num_layers !== prev.num_layers) {
+    const layersChange = patch.num_layers !== undefined && patch.num_layers !== prev.num_layers;
+    const modeChange = patch.mode !== undefined && patch.mode !== prev.mode;
+    if (layersChange) {
       setColorOverrides([]);
       setEnabledOverrides([]);
       patch = { ...patch, layers_inverted: null };
     }
-    if (patch.mode !== undefined && patch.mode !== prev.mode) setColorOverrides([]);
+    if (modeChange) setColorOverrides([]);
+    // hand edits belong to the layers they were drawn on
+    if ((layersChange || modeChange) && prev.edits.length) {
+      patch = { ...patch, edits: [] };
+      setNotice(EDITS_CLEARED);
+    }
     setParams((p) => ({ ...p, ...patch }));
   }, []);
 
@@ -242,9 +260,12 @@ export default function StencilApp() {
     setHistVersion((v) => v + 1);
     setParams((p) => restore(p, snap));
   }, []);
+  const rootRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (!(e.metaKey || e.ctrlKey) || e.altKey) return;
+      // the shell keeps this app mounted while another one shows: leave their shortcuts alone
+      if (!rootRef.current || rootRef.current.offsetParent === null) return;
       const t = e.target as HTMLElement | null;
       if (t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.isContentEditable)) return;
       const k = e.key.toLowerCase();
@@ -259,6 +280,7 @@ export default function StencilApp() {
 
   const onReset = useCallback(() => {
     // the photo adjustments and marks belong to the picture: they have their own resets
+    if (paramsRef.current.edits.length) setNotice(EDITS_CLEARED);
     setParams((p) => ({ ...DEFAULT_PARAMS, adjust: p.adjust, background: p.background }));
     setColorOverrides([]);
     setEnabledOverrides([]);
@@ -267,6 +289,7 @@ export default function StencilApp() {
   const onPreset = useCallback((id: string) => {
     const preset = PRESETS.find((pr) => pr.id === id);
     if (!preset) return;
+    if (paramsRef.current.edits.length) setNotice(EDITS_CLEARED);
     setParams((p) => presetParams(preset, p));
     setEnabledOverrides(preset.enabled ? [...preset.enabled] : []);
     setColorOverrides(preset.colors ? [...preset.colors] : []);
@@ -290,11 +313,13 @@ export default function StencilApp() {
       setColorOverrides([]);
       setEnabledOverrides([]);
       setParams((p) => ({
-        ...p, tone_cuts: null, layers_inverted: null, adjust: DEFAULT_ADJUST, background: DEFAULT_BACKGROUND,
+        ...p, tone_cuts: null, layers_inverted: null, adjust: DEFAULT_ADJUST, background: DEFAULT_BACKGROUND, edits: [],
       }));
       setPhotoAdjust(DEFAULT_ADJUST);
       setCropping(false);
       setMarking(false);
+      setEditing(false);
+      setNotice(null);
       histRef.current = { past: [], future: [] };
       setHistVersion((v) => v + 1);
       setImage({ ...up, name: file.name });
@@ -354,7 +379,15 @@ export default function StencilApp() {
   const selectedLayer = tab.kind === "layer" ? tab.index : null;
 
   return (
-    <div className="app">
+    <div className="app" ref={rootRef}>
+      {notice && (
+        <div className="banner info" role="status">
+          <span>{notice}</span>
+          <button className="linklike" aria-label="Dismiss" onClick={() => setNotice(null)}>
+            ✕
+          </button>
+        </div>
+      )}
       {error && (
         <div className="banner error" role="alert">
           <span>{error}</span>
@@ -401,6 +434,7 @@ export default function StencilApp() {
               setCropping(false);
               setMarking(false);
             }
+            if (t.kind !== "layer") setEditing(false);
           }}
           image={image}
           result={result}
@@ -424,6 +458,28 @@ export default function StencilApp() {
           onMark={(st) => editStrokes((p) => ({ ...p, background: { ...p.background, strokes: [...p.background.strokes, st] } }))}
           widthMm={params.width_mm}
           marginMm={params.margin_mm}
+          edit={{
+            editing,
+            onEditing: (on) => {
+              setEditing(on);
+              if (on) {
+                setMarking(false);
+                setCropping(false);
+              }
+            },
+            tool: editTool,
+            onTool: setEditTool,
+            brushMm: editBrushMm,
+            onBrushMm: setEditBrushMm,
+            edits: params.edits,
+            onEdit: (e) => editStrokes((p) => ({ ...p, edits: [...p.edits, e] })),
+            onClearLayer: (layer) => editStrokes((p) => ({ ...p, edits: p.edits.filter((e) => e.layer !== layer) })),
+            canUndo: histRef.current.past.length > 0,
+            canRedo: histRef.current.future.length > 0,
+            onUndo: undo,
+            onRedo: redo,
+            adjust: params.adjust,
+          }}
         />
         <div className="rightcol">
           <LayerList
@@ -434,6 +490,7 @@ export default function StencilApp() {
             exporting={exporting}
             canExport={!!image && !!result && enabled.some(Boolean)}
             touchup={params.touchup_sheets}
+            editCounts={layers.map((_, i) => params.edits.filter((e) => e.layer === i).length)}
             onSelect={(i) => setTab({ kind: "layer", index: i })}
             onColor={(i, c) =>
               setColorOverrides((prev) => {

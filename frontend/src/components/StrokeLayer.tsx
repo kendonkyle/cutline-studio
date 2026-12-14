@@ -19,6 +19,9 @@ interface StrokeLayerProps {
   id: string;
 }
 
+/** Size of the marker left where a flip was clicked, sheet mm. */
+const FLIP_MARK_MM = 2.5;
+
 const pathD = (pts: [number, number][]) =>
   pts.length === 1
     ? `M${pts[0][0]} ${pts[0][1]}L${pts[0][0]} ${pts[0][1]}` // a dot (round caps)
@@ -56,14 +59,16 @@ export function StrokeLayer({ toSheet, strokes, colors, area, kind, brushMm, onS
     e.stopPropagation(); // painting, not panning
     e.preventDefault();
     (e.currentTarget as Element).setPointerCapture(e.pointerId);
-    const stroke: Stroke = { kind, r: Math.round((brushMm / scale) * 100) / 100, pts: [toSource(e)] };
+    // a flip is a click: one point, its radius only sizes the marker
+    const r = kind === "flip" ? FLIP_MARK_MM / scale : brushMm / scale;
+    const stroke: Stroke = { kind, r: Math.round(r * 100) / 100, pts: [toSource(e)] };
     liveRef.current = { stroke, pointer: e.pointerId };
     setLive(stroke);
   };
   const move = (e: React.PointerEvent) => {
     setHover(toUser(e));
     const l = liveRef.current;
-    if (!l || l.pointer !== e.pointerId) return;
+    if (!l || l.pointer !== e.pointerId || l.stroke.kind === "flip") return;
     const p = toSource(e);
     const last = l.stroke.pts[l.stroke.pts.length - 1];
     // a point every third of the radius keeps the outline smooth and the request small
@@ -88,10 +93,19 @@ export function StrokeLayer({ toSheet, strokes, colors, area, kind, brushMm, onS
       </clipPath>
       <g clipPath={`url(#${id})`} opacity={opacity} style={{ pointerEvents: "none" }}>
         <g transform={`matrix(${m})`}>
-          {shown.map((s, i) => (
-            <path key={i} d={pathD(s.pts)} fill="none" stroke={colors[s.kind] ?? "#888"} strokeWidth={2 * s.r}
-              strokeLinecap="round" strokeLinejoin="round" data-kind={s.kind} />
-          ))}
+          {shown.map((s, i) =>
+            s.kind === "flip" ? (
+              <g key={i} data-kind="flip">
+                <circle cx={s.pts[0][0]} cy={s.pts[0][1]} r={s.r} fill="none" stroke={colors.flip ?? "#888"} strokeWidth={2}
+                  vectorEffect="non-scaling-stroke" />
+                <path d={`M${s.pts[0][0] - s.r * 0.6} ${s.pts[0][1]}H${s.pts[0][0] + s.r * 0.6}M${s.pts[0][0]} ${s.pts[0][1] - s.r * 0.6}V${s.pts[0][1] + s.r * 0.6}`}
+                  stroke={colors.flip ?? "#888"} strokeWidth={2} vectorEffect="non-scaling-stroke" />
+              </g>
+            ) : (
+              <path key={i} d={pathD(s.pts)} fill="none" stroke={colors[s.kind] ?? "#888"} strokeWidth={2 * s.r}
+                strokeLinecap="round" strokeLinejoin="round" data-kind={s.kind} />
+            ),
+          )}
         </g>
       </g>
       {kind && (
@@ -99,7 +113,7 @@ export function StrokeLayer({ toSheet, strokes, colors, area, kind, brushMm, onS
           onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={up}
           onPointerLeave={() => setHover(null)} data-tool={kind} style={{ cursor: "crosshair" }} />
       )}
-      {kind && hover && (
+      {kind && kind !== "flip" && hover && (
         <circle cx={hover[0]} cy={hover[1]} r={brushMm} fill="none" stroke={colors[kind] ?? "#888"} strokeWidth={1.5}
           vectorEffect="non-scaling-stroke" style={{ pointerEvents: "none" }} className="brush-outline" />
       )}

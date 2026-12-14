@@ -239,3 +239,14 @@ select:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .crop-bar { position: absolute; top: 10px; left: 50%; transform: translateX(-50%); display: flex; gap: 8px; align-items: center; background: var(--panel); border: 1px solid var(--border); border-radius: 8px; padding: 6px 10px; box-shadow: var(--shadow); font-size: 13px; z-index: 3; }
 .segmented .dot { display: inline-block; width: 9px; height: 9px; border-radius: 50%; margin-right: 6px; vertical-align: 0; box-shadow: 0 0 0 1.5px rgba(255, 255, 255, 0.8); }
 .mark-editor .bg-removed { fill: rgba(229, 38, 43, 0.28); stroke: rgba(229, 38, 43, 0.9); stroke-width: 1.5; pointer-events: none; }
+.banner.info { background: var(--ok-bg); color: var(--ok); border-bottom: 1px solid var(--ok); }
+.edit-bar { flex-wrap: wrap; justify-content: center; max-width: calc(100% - 20px); }
+.edit-bar .segmented button { padding: 3px 10px; font-size: 12px; }
+.inline-range { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--muted); }
+.inline-range input { width: 90px; }
+.inline-range .readout { min-width: 44px; font-variant-numeric: tabular-nums; color: var(--text); }
+.badge.edited { background: #f3e1fa; color: #8a1d75; }
+.crop-bar { width: max-content; max-width: calc(100% - 20px); }
+.edit-bar .segmented button, .edit-bar > button { white-space: nowrap; }
+.crop-bar button.primary { width: auto; }
+.crop-bar > span { max-width: 360px; }

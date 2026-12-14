@@ -200,6 +200,13 @@ try {
   json = await (await r).json();
   check(json.background_status === "removed", "Redo (keyboard) puts it back");
   const removedLayer1 = json.layers[0].cut_area_mm2;
+  // the shortcut belongs to the app on screen: undo in another app leaves the marks alone
+  await page.getByRole("link", { name: "Cut File Maker", exact: true }).click();
+  await page.waitForTimeout(300);
+  await page.keyboard.press(process.platform === "darwin" ? "Meta+z" : "Control+z");
+  await page.getByRole("link", { name: "Stencil Creator", exact: true }).click();
+  await page.waitForTimeout(400);
+  check((await editor.locator("path[data-kind]").count()) === 2, "undo in another app does not touch the stencil marks");
   r = processResponse();
   await page.getByRole("radio", { name: "Layer 1 colour", exact: true }).click();
   json = await (await r).json();
@@ -217,6 +224,70 @@ try {
   result = json;
 } catch (e) {
   check(false, `background: ${e.message.split("\n")[0]}`);
+}
+
+// Hand edits on a layer tab: card / cut strokes, flip, undo / redo, clear, cleared with the layers
+try {
+  const area0 = result.layers[1].cut_area_mm2;
+  const paint0 = result.layers[1].paint_d;
+  await page.getByRole("tab", { name: "Layer 2", exact: true }).click();
+  await page.getByRole("button", { name: "Edit layer 2", exact: true }).click();
+  const pad = page.locator("rect.stroke-pad");
+  await pad.waitFor();
+  const box = await pad.boundingBox();
+  const drag = async (pts) => {
+    const r = processResponse();
+    await page.mouse.move(box.x + box.width * pts[0][0], box.y + box.height * pts[0][1]);
+    await page.mouse.down();
+    for (const [u, v] of pts.slice(1)) await page.mouse.move(box.x + box.width * u, box.y + box.height * v, { steps: 6 });
+    await page.mouse.up();
+    return (await r).json();
+  };
+  const tool = (name) => page.getByRole("radio", { name, exact: true }).click();
+  await tool("Card");
+  let json = await drag([[0.1, 0.5], [0.9, 0.5]]);
+  // (the cut area may even grow: a long card strip can stand in for several automatic bridges)
+  check(json.layers[1].paint_d !== paint0, "a card stroke changes the layer");
+  const paint1 = json.layers[1].paint_d;
+  check((await page.locator(".layers li").nth(1).locator(".badge.edited").innerText()) === "1 edit", "layer list counts the edit");
+  await tool("Cut");
+  json = await drag([[0.3, 0.2], [0.7, 0.2]]);
+  check(json.layers[1].paint_d !== paint1, "a cut stroke changes it again");
+  check(json.layers.every((l, i) => i === 1 || l.paint_d === result.layers[i].paint_d), "other layers are untouched");
+  await tool("Flip");
+  let r = processResponse();
+  await page.mouse.click(box.x + box.width * 0.5, box.y + box.height * 0.8);
+  await r;
+  check((await page.locator(".layers li").nth(1).locator(".badge.edited").innerText()) === "3 edits", "a flip is an edit too");
+  check((await page.locator("svg.sheet [data-kind]").count()) === 3, "the edits are drawn on the layer");
+  await shot("04g-layer-edits");
+  r = processResponse();
+  await page.getByRole("button", { name: "Undo", exact: true }).first().click();
+  await r;
+  check((await page.locator(".layers li").nth(1).locator(".badge.edited").innerText()) === "2 edits", "Undo removes the last edit");
+  r = processResponse();
+  await page.getByRole("button", { name: "Redo", exact: true }).first().click();
+  await r;
+  r = processResponse();
+  await page.getByRole("button", { name: "Clear", exact: true }).click();
+  json = await (await r).json();
+  check(json.layers[1].paint_d === paint0 && Math.abs(json.layers[1].cut_area_mm2 - area0) < 0.01 &&
+    (await page.locator(".badge.edited").count()) === 0,
+    "Clear removes the layer's edits");
+  await tool("Card");
+  await drag([[0.2, 0.4], [0.4, 0.4]]);
+  r = processResponse();
+  await page.getByRole("slider", { name: "Layers", exact: true }).fill("5");
+  await r;
+  check((await page.locator(".banner.info").innerText()).includes("Hand edits were cleared"), "changing the layer count clears edits, with a notice");
+  check((await page.locator(".badge.edited").count()) === 0, "no edits left");
+  r = processResponse();
+  await page.getByRole("slider", { name: "Layers", exact: true }).fill("4");
+  result = await (await r).json();
+  await page.locator(".banner.info button").click();
+  await page.getByRole("tab", { name: "Composite", exact: true }).click();
+} catch (e) {
+  check(false, `hand edits: ${e.message.split("\n")[0]}`);
 }
 
 // Sliders: each change must trigger a new process call and return 200

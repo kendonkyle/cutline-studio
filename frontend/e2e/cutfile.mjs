@@ -337,7 +337,8 @@ await step("undo before autosave, then leave", async () => {
   const b = await stageBox();
   await drag(b.x + b.width * 0.6, b.y + b.height * 0.3, b.x + b.width * 0.7, b.y + b.height * 0.35);
   await page.waitForFunction(() => {
-    const u = [...document.querySelectorAll("button")].find((x) => x.textContent?.trim().endsWith("Undo"));
+    // visible buttons only: the shell keeps other apps (with their own Undo) mounted, hidden
+    const u = [...document.querySelectorAll("button")].find((x) => x.offsetParent !== null && x.textContent?.trim().endsWith("Undo"));
     return u && !u.disabled;
   }, null, { timeout: 10000 });
   await button("Undo").click();

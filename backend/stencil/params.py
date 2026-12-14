@@ -38,7 +38,7 @@ class Stroke(BaseModel):
     """A brush stroke in source-photo pixels (before any adjustment), so it stays on the same
     part of the picture whatever the crop, turn or detail."""
 
-    kind: Literal["keep", "remove", "cut", "card"]
+    kind: Literal["keep", "remove", "cut", "card", "flip"]
     r: float = Field(gt=0, le=20000)  # brush radius, source px
     pts: list[tuple[float, float]] = Field(min_length=1, max_length=5000)
 
@@ -56,6 +56,23 @@ class Background(BaseModel):
     def _marks_only(cls, v):
         if any(s.kind not in ("keep", "remove") for s in v):
             raise ValueError("background strokes are keep or remove")
+        return v
+
+
+class Edit(BaseModel):
+    """A hand edit of one layer, applied after cleanup and before bridging. `cut` / `card`
+    brush strokes force cut or card; `flip` (a click, pts[0]) turns the region under it over:
+    a card island becomes cut (it drops out of the sheet), a cut region becomes card. Card
+    touching the image edge holds the stencil together and is never flipped."""
+
+    layer: int = Field(ge=0, le=7)
+    stroke: Stroke
+
+    @field_validator("stroke")
+    @classmethod
+    def _edit_kind(cls, v):
+        if v.kind not in ("cut", "card", "flip"):
+            raise ValueError("edit strokes are cut, card or flip")
         return v
 
 
@@ -85,6 +102,8 @@ class Params(BaseModel):
     preview_max_px: int = Field(1500, ge=200, le=4000)
     adjust: Adjust = Field(default_factory=Adjust)
     background: Background = Field(default_factory=Background)
+    # hand edits per layer, in order (edits for layers >= num_layers are ignored)
+    edits: list[Edit] = Field(default_factory=list, max_length=2000)
 
 
 class PrintOptions(BaseModel):

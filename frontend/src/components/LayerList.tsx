@@ -21,6 +21,8 @@ interface LayerListProps {
   canExport: boolean;
   /** Touch-up sheets on: layers whose bridges show get one. */
   touchup: boolean;
+  /** Hand edits per layer. */
+  editCounts: number[];
   onSelect: (i: number) => void;
   onColor: (i: number, color: string) => void;
   onToggle: (i: number, on: boolean) => void;
@@ -35,7 +37,7 @@ interface LayerListProps {
 }
 
 export function LayerList({
-  layers, colors, enabled, selected, exporting, canExport, touchup,
+  layers, colors, enabled, selected, exporting, canExport, touchup, editCounts,
   onSelect, onColor, onToggle, onInvert, onDownload, onDownloadTouchup, onDownloadAll,
   format, onFormat, dpi, onDpi,
 }: LayerListProps) {
@@ -73,6 +75,11 @@ export function LayerList({
                   {i === layers.length - 1 && i !== 0 && <span className="muted"> · darkest</span>}
                 </button>
                 <div className="badges">
+                  {editCounts[i] > 0 && (
+                    <span className="badge edited" title="Hand edits on this layer (Edit layer on its tab)">
+                      {editCounts[i]} edit{editCounts[i] === 1 ? "" : "s"}
+                    </span>
+                  )}
                   {l.inverted && (
                     <span className="badge inv" title="Cut and card are swapped: you spray around the shapes">
                       inverted

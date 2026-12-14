@@ -7,7 +7,34 @@ import { CompareDivider, useSplitClip } from "./CompareSplit";
 import { CropEditor } from "./CropEditor";
 import { registrationMarksD } from "../geometry";
 import type { PageLayout } from "../printLayout";
-import type { Adjust, LoadedImage, ProcessResult, Stroke } from "../types";
+import type { Adjust, Edit, LoadedImage, ProcessResult, Stroke } from "../types";
+
+export type EditTool = "cut" | "card" | "flip";
+const EDIT_COLORS = { cut: "#ff8a00", card: "#00b3c7", flip: "#d0249a" };
+const EDIT_HINT: Record<EditTool, string> = {
+  cut: "Paint to cut away more card.",
+  card: "Paint to keep card — draw across a cut to make your own bridge.",
+  flip: "Click a card island to drop it out, or a cut shape to fill it in.",
+};
+
+/** Hand edits on the layer tabs (StencilApp). */
+export interface EditTools {
+  editing: boolean;
+  onEditing: (on: boolean) => void;
+  tool: EditTool;
+  onTool: (t: EditTool) => void;
+  brushMm: number;
+  onBrushMm: (mm: number) => void;
+  edits: Edit[];
+  onEdit: (e: Edit) => void;
+  onClearLayer: (layer: number) => void;
+  canUndo: boolean;
+  canRedo: boolean;
+  onUndo: () => void;
+  onRedo: () => void;
+  /** The adjustments the shown result was processed with (maps the strokes). */
+  adjust: Adjust;
+}
 
 export type Tab =
   | { kind: "composite" }
@@ -52,6 +79,7 @@ interface PreviewProps {
   /** Sheet geometry for the marking view (known before processing finishes). */
   widthMm: number;
   marginMm: number;
+  edit: EditTools;
 }
 
 interface View {
@@ -63,7 +91,7 @@ const IDENTITY: View = { scale: 1, tx: 0, ty: 0 };
 
 export function Preview(props: PreviewProps) {
   const { tab, onTab, image, result, colors, enabled, substrate, busy, lastMs, uploading, onOpenFile, pages, touchup,
-    adjust, cropping, onCrop, onCroppingDone, marking, markTool, brushMm, strokes, onMark, widthMm, marginMm } = props;
+    adjust, cropping, onCrop, onCroppingDone, marking, markTool, brushMm, strokes, onMark, widthMm, marginMm, edit } = props;
   const [view, setView] = useState<View>(IDENTITY);
   const [dragOver, setDragOver] = useState(false);
   const viewportRef = useRef<HTMLDivElement>(null);
@@ -229,6 +257,13 @@ export function Preview(props: PreviewProps) {
             )}
             <path d={marksD} fill={CUT} />
             <rect x={0} y={0} width={W} height={H} fill="none" stroke="#000" strokeWidth={1.5} vectorEffect="non-scaling-stroke" />
+            {edit.editing && (
+              <StrokeLayer id="edit-clip" opacity={0.45}
+                toSheet={sourceToSheet(image.width_px, image.height_px, edit.adjust, M, IW, IH)}
+                strokes={edit.edits.filter((e) => e.layer === layerTab).map((e) => e.stroke)}
+                colors={EDIT_COLORS} area={{ x: M, y: M, w: IW, h: IH }} kind={edit.tool} brushMm={edit.brushMm}
+                onStroke={(st) => edit.onEdit({ layer: layerTab, stroke: st })} />
+            )}
           </g>
         )}
         {pages && <PageGrid pages={pages} />}
@@ -295,6 +330,41 @@ export function Preview(props: PreviewProps) {
             </button>
           </div>
         )}
+        {layerTab !== null && image && result && (
+          <div className="crop-bar edit-bar" onPointerDown={(e) => e.stopPropagation()}>
+            <button className={`small ${edit.editing ? "primary" : ""}`} aria-pressed={edit.editing}
+              onClick={() => edit.onEditing(!edit.editing)}>
+              {edit.editing ? "Done editing" : `Edit layer ${layerTab + 1}`}
+            </button>
+            {edit.editing && (
+              <>
+                <div className="segmented" role="radiogroup" aria-label="Edit tool">
+                  {(["cut", "card", "flip"] as const).map((t) => (
+                    <button key={t} role="radio" aria-checked={edit.tool === t} className={edit.tool === t ? "active" : ""}
+                      title={EDIT_HINT[t]} onClick={() => edit.onTool(t)}>
+                      <i className="dot" style={{ background: EDIT_COLORS[t] }} />
+                      {t === "cut" ? "Cut" : t === "card" ? "Card" : "Flip"}
+                    </button>
+                  ))}
+                </div>
+                {edit.tool !== "flip" && (
+                  <label className="inline-range">
+                    Brush
+                    <input type="range" min={0.25} max={10} step={0.25} value={edit.brushMm} aria-label="Edit brush"
+                      onChange={(e) => edit.onBrushMm(Number(e.target.value))} />
+                    <span className="readout">{edit.brushMm.toFixed(2).replace(/0$/, "")} mm</span>
+                  </label>
+                )}
+                <button className="small" disabled={!edit.canUndo} onClick={edit.onUndo} title="Undo (Ctrl/⌘ Z)">Undo</button>
+                <button className="small" disabled={!edit.canRedo} onClick={edit.onRedo} title="Redo (Shift Ctrl/⌘ Z)">Redo</button>
+                <button className="small" disabled={!edit.edits.some((e) => e.layer === layerTab)}
+                  onClick={() => edit.onClearLayer(layerTab)} title="Remove every hand edit of this layer">
+                  Clear
+                </button>
+              </>
+            )}
+          </div>
+        )}
         {comparing && (
           <CompareDivider split={split} onSplit={setSplit} viewportRef={viewportRef}
             label="Stencil / original divider" leftLabel="Stencil" rightLabel="Original" />
@@ -314,7 +384,9 @@ export function Preview(props: PreviewProps) {
             )}
             <span>
               {Math.round(view.scale * 100)}% ·{" "}
-              {marking && tab.kind === "original"
+              {edit.editing && layerTab !== null
+                ? `${EDIT_HINT[edit.tool]} Middle-drag or drag outside the picture to pan, wheel to zoom`
+                : marking && tab.kind === "original"
                 ? "drag to paint, middle-drag or drag outside the picture to pan, wheel to zoom"
                 : `${comparing ? "drag the divider to compare, " : ""}wheel to zoom, drag to pan, double-click to fit`}
             </span>

@@ -91,6 +91,16 @@ For frontend development with hot reload: run `./run.sh` in one terminal and
   green, and the layer list offers a *Touch-up* download. Touch-up sheets are added to every
   export (`layer-N-<colour>-touchup.svg`, after their layer) and to the print PDF, where a sheet
   split across pages only prints the pages that have holes. Turn them off in the Bridges group.
+- **Hand edits**: on a layer's tab, *Edit layer N* opens a toolbar. *Cut* paints more cut-out;
+  *Card* paints card back (draw it across a cut to make your own bridge, e.g. where an automatic
+  one would show); *Flip* is a click: on a card island it drops the island out (cut), on a cut
+  shape it fills the shape in (card). Card that reaches the edge of the picture holds the stencil
+  together, so a flip never cuts it. Edits are applied after cleanup and before bridging, so
+  islands you create are still bridged and the checks and touch-up sheets still run. They share
+  *Undo* / *Redo* (Ctrl/⌘ Z) with the background marks; *Clear* removes the layer's edits, and the
+  layer list counts them. Like the marks they are stored in the photo's pixels, so they survive a
+  crop or a change of detail; changing the number of layers or the mode (or applying a preset)
+  clears them, with a notice.
 - A warning appears if the sheet won't fit a ScanNCut mat (305×305 or 305×610 mm).
 - **Invert** (per layer, in the layer list) swaps cut and card inside the image area: the
   shapes stay as card and everything around them is cut away, so you spray *around* them.
@@ -214,5 +224,5 @@ node frontend/e2e/pbn.mjs     path/to/photo.jpg out/  # Paint by Numbers browser
 
 ## Not yet
 
-FCM export and manual touch-up for the Stencil Creator (hand-placed bridges, erasing) are deferred.
+FCM export for the Stencil Creator is deferred.
 Paint by Numbers has no PDF export, fixed paint sets or manual region editing yet.

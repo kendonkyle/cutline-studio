@@ -28,7 +28,7 @@ export const DEFAULT_ADJUST: Adjust = {
 
 /** Mirrors backend/stencil/params.py `Stroke`: a brush stroke in source-photo pixels. */
 export interface Stroke {
-  kind: "keep" | "remove" | "cut" | "card";
+  kind: "keep" | "remove" | "cut" | "card" | "flip";
   /** Brush radius, source px. */
   r: number;
   pts: [number, number][];
@@ -42,6 +42,15 @@ export interface Background {
 }
 
 export const DEFAULT_BACKGROUND: Background = { strokes: [], fill: "card" };
+
+/**
+ * Mirrors `Edit`: a hand edit of one layer after cleanup, before bridging. cut / card strokes force
+ * cut or card; flip (a click) turns the region under it over (never card touching the edge).
+ */
+export interface Edit {
+  layer: number;
+  stroke: Stroke;
+}
 
 /** Mirrors backend/stencil/params.py `Params`. All lengths in mm. */
 export interface Params {
@@ -69,6 +78,7 @@ export interface Params {
   preview_max_px: number;
   adjust: Adjust;
   background: Background;
+  edits: Edit[];
 }
 
 export const DEFAULT_PARAMS: Params = {
@@ -94,6 +104,7 @@ export const DEFAULT_PARAMS: Params = {
   preview_max_px: 1500,
   adjust: DEFAULT_ADJUST,
   background: DEFAULT_BACKGROUND,
+  edits: [],
 };
 
 /** Mirrors pipeline.LayerResult. All `_d` strings are SVG path data in sheet mm coords. */

@@ -47,7 +47,8 @@ export const PRESETS: Preset[] = [
 ];
 
 /** Params kept from the current state when a preset is applied. */
-const KEPT = ["width_mm", "margin_mm", "preview_max_px", "substrate_color", "touchup_sheets", "adjust"] as const;
+/** Kept by a preset: size, detail, substrate, and what belongs to the photo (adjustments, marks). */
+const KEPT = ["width_mm", "margin_mm", "preview_max_px", "substrate_color", "touchup_sheets", "adjust", "background"] as const;
 
 export function presetParams(preset: Preset, current: Params): Params {
   const kept = Object.fromEntries(KEPT.map((k) => [k, current[k]])) as Partial<Params>;

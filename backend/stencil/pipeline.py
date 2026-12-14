@@ -5,6 +5,7 @@ Stages and the params each depends on:
   background + background strokes (keep / remove marks -> keep mask; none without both kinds)
   separate   + background fill, mode, num_layers, tone_cuts (photo only), pre_blur_mm, width_mm (blur in px)
   cleanup    + smooth_mm, min_cut_mm, min_wall_mm, speck_mm2          (per layer, independent)
+  edit       + hand edits (cut / card strokes, flips), in order
   bridges    + bridge_mm, bridges_per_island, bridge_hide_bias, enabled flags of layers 2..N
              (chain, darkest -> lightest; only enabled darker layers hide bridges)
   trace      + curve_smoothness, margin_mm                            (per layer)
@@ -35,7 +36,7 @@ from .formats import Sheet, build_combined_svg, build_dxf, build_png
 from .params import MAT_SIZES_MM, Adjust, Background, Params, PrintOptions
 from .printpdf import PrintSheet, build_print_pdf
 from .separation import Separation, layer_masks, separate
-from .strokes import draw_strokes, strokes_key
+from .strokes import apply_edits, draw_strokes, strokes_key
 from .trace import trace_mask
 
 _CACHE_SIZE = 4
@@ -135,6 +136,7 @@ class Pipeline:
         self._bg = _LRU()
         self._bg_trace = _LRU()
         self._sep = _LRU()
+        self._edit = _LRU()
         self._clean = _LRU()
         self._bridge = _LRU()
         self._trace = _LRU()
@@ -143,7 +145,7 @@ class Pipeline:
         self._photo_lock = threading.Lock()
         # number of times each heavy stage actually ran (for tests / diagnostics)
         self.stage_calls = {"resize": 0, "background": 0, "separate": 0, "cleanup": 0,
-                            "bridges": 0, "trace": 0}
+                            "edit": 0, "bridges": 0, "trace": 0}
 
     # ------------------------------------------------------------------ stages
     def _stage_resize(self, max_px: int, adj: Adjust) -> tuple[np.ndarray, Geometry]:
@@ -199,6 +201,17 @@ class Pipeline:
                 masks,
             ))
             self._clean.put(key, hit)
+        return hit
+
+    def _stage_edit(self, key, cleaned: list[np.ndarray], p: Params,
+                    g: Geometry) -> list[np.ndarray]:
+        edits = [e for e in p.edits if e.layer < len(cleaned)]
+        if not edits:
+            return cleaned
+        hit = self._edit.get(key)
+        if hit is None:
+            self.stage_calls["edit"] += 1
+            hit = self._edit.put(key, apply_edits(cleaned, edits, g))
         return hit
 
     def _stage_bridges(self, key, cleaned: list[np.ndarray], p: Params, ppm: float,
@@ -301,14 +314,17 @@ class Pipeline:
         inverted = [bool(v) for v in inverted]
         k_clean = k_sep + (p.smooth_mm, p.min_cut_mm, p.min_wall_mm, p.speck_mm2,
                            tuple(inverted))
+        k_edit = k_clean + (strokes_key([e for e in p.edits if e.layer < n]),)
         # layer 1's flag hides nothing (no lighter layer), so it is not part of the key
-        k_bridge = k_clean + (p.bridge_mm, p.bridges_per_island, p.bridge_hide_bias,
+        k_bridge = k_edit + (p.bridge_mm, p.bridges_per_island, p.bridge_hide_bias,
                               tuple(enabled[1:]))
         k_trace = k_bridge + (p.curve_smoothness, p.margin_mm)
 
         sep = timed("separate", self._stage_separate, k_sep, work, p,
                     list(cuts) if cuts else None, ppm, keep)
         cleaned = timed("cleanup", self._stage_cleanup, k_clean, sep, p, ppm, inverted, keep)
+        # from here on "cleaned" is what the layer is meant to cut: cleanup plus hand edits
+        cleaned = timed("edit", self._stage_edit, k_edit, cleaned, p, geom)
         bridged = timed("bridges", self._stage_bridges, k_bridge, cleaned, p, ppm, enabled)
         traced = timed("trace", self._stage_trace, k_trace, cleaned, bridged, p, ppm)
 
